@@ -68,3 +68,43 @@ import Testing
     }
     #expect(try String(contentsOf: url, encoding: .utf8) == expected)
 }
+
+@MainActor @Test func scriptSaveTracksExactDraftAndProtectsNewEdits() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(root: root)
+    await store.openLibrary()
+    let suite = "vs-draft-\(UUID())"
+    let prefs = try #require(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let session = StudioSession(defaults: prefs)
+    session.tab = .clone
+    #expect(!session.needsScriptSave(in: store))
+    session.script = "Morning — 你好\n\n"
+    let url = root.appendingPathComponent("draft.txt")
+    #expect(session.needsScriptSave(in: store))
+    #expect(throws: Error.self) { try session.writeScript(to: root) }
+    #expect(session.needsScriptSave(in: store))
+    try session.writeScript(to: url)
+    #expect(try String(contentsOf: url, encoding: .utf8) == session.script)
+    #expect(!session.needsScriptSave(in: store))
+    session.script += "Next line"
+    #expect(session.needsScriptSave(in: store))
+    let clip = GeneratedClip(id: UUID(), referenceId: UUID(), referenceName: "Studio",
+        scriptText: "Older draft", audioFilename: "take.wav", duration: 1, presetLabel: "Studio", createdAt: Date())
+    store.generatedClips = [clip]
+    #expect(!session.shouldReveal(clip))
+    session.script = clip.scriptText
+    #expect(!session.needsScriptSave(in: store))
+    #expect(session.shouldReveal(clip))
+    session.tab = .record
+    #expect(!session.shouldReveal(clip))
+}
+
+@MainActor @Test func longProgressGapOffersGuidanceWithoutNegativeElapsedTime() {
+    let start = Date(timeIntervalSince1970: 200)
+    #expect(!GenerationBar.isWaiting(since: start, now: start.addingTimeInterval(89)))
+    #expect(GenerationBar.isWaiting(since: start, now: start.addingTimeInterval(90)))
+    #expect(GenerationBar.caption(progress: 0, started: start, now: start.addingTimeInterval(-10)) == "0:00 elapsed")
+    #expect(GenerationBar.caption(progress: 0, started: start, now: start.addingTimeInterval(100), waiting: true).contains("Wait or cancel"))
+}

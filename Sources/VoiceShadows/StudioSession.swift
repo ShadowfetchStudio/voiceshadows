@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// Window state shared by the views and the menu bar, so every menu command acts on what
@@ -12,6 +13,40 @@ final class StudioSession: ObservableObject {
     @Published var useCustomPassage = false
     @Published var customPassage = ""
     @Published var script = ""
+    private var exportedScript: String?
+
+    var canSaveScript: Bool { !script.isEmpty }
+
+    func needsScriptSave(in store: WorkspaceStore) -> Bool {
+        guard canSaveScript, script != exportedScript, script != CalibrationScript.testComparisonScript else { return false }
+        return !store.generatedClips.contains { $0.scriptText == script }
+    }
+
+    func shouldReveal(_ clip: GeneratedClip) -> Bool {
+        tab == .clone && script.trimmingCharacters(in: .whitespacesAndNewlines) == clip.scriptText
+    }
+
+    func writeScript(to url: URL) throws {
+        try script.write(to: url, atomically: true, encoding: .utf8)
+        exportedScript = script
+    }
+
+    @discardableResult
+    func saveScript() -> Bool {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "VoiceShadows Script.txt"
+        panel.title = "Save Script"
+        panel.message = "Save the words in Create Speech as a UTF-8 text file. Voice and delivery settings are kept with generated clips."
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        do {
+            try writeScript(to: url)
+            return true
+        } catch {
+            NSAlert(error: error).runModal()
+            return false
+        }
+    }
     @Published var settings = SynthesisSettings()
     @Published var query = ""
     @Published var selectedClipID: UUID?

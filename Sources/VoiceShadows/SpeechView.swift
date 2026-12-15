@@ -39,6 +39,11 @@ struct SpeechView: View {
                             HStack {
                                 Text("Script").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                                 Spacer()
+                                Button("Save Script…", systemImage: "square.and.arrow.down") {
+                                    session.saveScript()
+                                }
+                                .labelStyle(.iconOnly).disabled(!session.canSaveScript)
+                                .help("Save the script as text (⌘S)")
                                 Button("Use Sample") {
                                     if session.script.isEmpty { insertSample() }
                                     else { replace = true }
@@ -130,7 +135,7 @@ struct SpeechView: View {
             Button("Replace", role: .destructive) { insertSample() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The sample will replace your draft. Copy any text you want to keep first.")
+            Text("The sample will replace your draft. Save any text you want to keep first with ⌘S.")
         }
     }
 

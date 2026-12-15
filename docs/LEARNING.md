@@ -222,3 +222,7 @@ The live import success banner still told the user to transcribe after the words
 Three synthetic cases failed six assertions on c34e305. A worker that ignored termination continued for 4.329 s until it exited by itself. After Cancel, give the launched process two seconds to stop normally, then check the same running Process before escalating. The repeat took 2.088 s. Ten focused lifecycle tests passed in 4.306 s. A descendant holding an inherited pipe is still a separate risk. A quiet model is not proof of failure, so never stop a healthy render on elapsed time alone.
 
 The previous bridge accepted a silent file with positive duration and displayed completion before the worker exited. Inspect the existing analysis result for signal, channel count and sample rate. Keep final progress below 100% until publication. No additional audio pass or model change.
+
+### 1.7 · Keep the next script safe
+
+A successful render can arrive while the next line is being written. Only reveal the clip when its script still matches the active Create Speech editor. Keep a successful explicit export in session memory and ignore known sample and library text in the normal quit check. Never mark a failed export saved. Four focused Swift checks passed, including failed writes, new edits and the 90-second progress gap. Keep Generating is the safe default on quit.

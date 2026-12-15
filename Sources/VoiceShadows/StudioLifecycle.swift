@@ -26,16 +26,31 @@ extension CalibrationScript {
 @MainActor
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     weak var store: WorkspaceStore?
+    weak var session: StudioSession?
     weak var recorder: AudioRecorder?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let store, let session, session.needsScriptSave(in: store) {
+            let alert = NSAlert()
+            alert.messageText = "Save your script before quitting?"
+            alert.informativeText = "The text in Create Speech is only in this window. You can save it as a text file."
+            alert.addButton(withTitle: "Save Script…")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                guard session.saveScript() else { return .terminateCancel }
+            case .alertThirdButtonReturn: break
+            default: return .terminateCancel
+            }
+        }
         if let store, store.isGenerating {
             let alert = NSAlert()
             alert.messageText = "Stop generating and quit?"
             alert.informativeText = "The take in progress will be discarded. Your library and recordings are safe."
-            alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Keep Generating")
-            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+            alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
             store.cancelGeneration()
         }
         if let store, let recorder {

@@ -40,6 +40,7 @@ struct VoiceShadowsApp: App {
         Window("VoiceShadows", id: "studio") {
             StudioRoot()
                 .onAppear {
+                    delegate.session = session
                     delegate.store = store
                     delegate.recorder = recorder
                     LaunchTrace.mark("window")
@@ -115,6 +116,10 @@ struct StudioCommands: Commands {
             Button("Import Audio…") { store.presentImportWAVPanel() }
                 .keyboardShortcut("o").disabled(locked)
         }
+        CommandGroup(replacing: .saveItem) {
+            Button("Save Script…") { session.saveScript() }
+                .keyboardShortcut("s").disabled(locked || !session.canSaveScript)
+        }
         CommandGroup(replacing: .importExport) {
             Button("Export Clip…") { session.exportSelectedClip(store: store) }
                 .keyboardShortcut("e").disabled(!session.canExport(store: store))
@@ -160,7 +165,7 @@ struct StudioCommands: Commands {
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(locked || store.isGenerating || session.generationIssue(store: store) != nil)
             Button("Cancel Generation") { store.cancelGeneration() }
-                .keyboardShortcut(".", modifiers: .command).disabled(!store.isGenerating)
+                .keyboardShortcut(".", modifiers: .command).disabled(!store.isGenerating || store.cancellationRequested)
             Divider()
             // Space, J and L are handled in the window so they never steal typing.
             Button("Play or Pause (Space)") { _ = session.playPause(store: store, player: player) }
@@ -254,7 +259,7 @@ struct ContentView: View {
                 if !newest.matches(session.query) { session.query = "" }
                 session.selectedClipID = newest.id
             }
-            if session.tab == .clone { session.tab = .clips }
+            if session.shouldReveal(newest) { session.tab = .clips }
         }
         .onChange(of: recorder.interruptedTake) { _, url in
             guard let url else { return }
@@ -553,20 +558,28 @@ struct GenerationBar: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 16) {
-                ProgressView(value: store.generationProgress)
-                    .frame(minWidth: 60, idealWidth: 160, maxWidth: 180)
-                    .accessibilityLabel("Generation progress")
-                    .accessibilityValue("\(Int(store.generationProgress * 100)) percent")
+                if store.generationProgress > 0 && !store.cancellationRequested {
+                    ProgressView(value: store.generationProgress)
+                        .frame(minWidth: 60, idealWidth: 140, maxWidth: 160)
+                        .accessibilityLabel("Generation progress")
+                } else {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(store.generationMessage)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.generationMessage).lineLimit(2).help(store.generationMessage)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(Self.caption(progress: store.generationProgress, started: store.generationStartedAt, now: context.date))
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        let waiting = !store.cancellationRequested && Self.isWaiting(since: store.lastProgressAt, now: context.date)
+                        Text(Self.caption(progress: store.generationProgress, started: store.generationStartedAt,
+                                          now: context.date, waiting: waiting))
+                            .font(.callout).foregroundStyle(waiting ? .primary : .secondary).monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { store.cancelGeneration() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(store.cancellationRequested)
                     .help("Stop generating (⌘.)")
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -574,11 +587,18 @@ struct GenerationBar: View {
         .background(.bar)
     }
 
-    static func caption(progress: Double, started: Date?, now: Date) -> String {
+    static func isWaiting(since update: Date?, now: Date) -> Bool {
+        guard let update else { return false }
+        return now.timeIntervalSince(update) >= 90
+    }
+
+    static func caption(progress: Double, started: Date?, now: Date, waiting: Bool = false) -> String {
         let percent = "\(Int((progress * 100).rounded())) %"
         guard let started else { return percent }
-        let elapsed = Int(now.timeIntervalSince(started))
-        return "\(percent) · \(elapsed / 60):\(String(format: "%02d", elapsed % 60)) elapsed"
+        let elapsed = max(0, Int(now.timeIntervalSince(started)))
+        let time = "\(elapsed / 60):\(String(format: "%02d", elapsed % 60)) elapsed"
+        if waiting { return "\(time) · No update for 90+ seconds. Wait or cancel." }
+        return progress > 0 ? "\(percent) · \(time)" : time
     }
 }
 
