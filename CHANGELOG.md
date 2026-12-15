@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 — 2026-12-15
 
 ### Fixed
 - A recording that stops on its own, for example when a microphone is unplugged or sends invalid samples, is now saved to the library with an explanation. Previously the audio stayed in `VoiceData/references/` without a library entry.

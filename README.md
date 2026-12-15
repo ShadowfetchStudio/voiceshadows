@@ -16,6 +16,8 @@ open dist/VoiceShadows.app
 
 Setup downloads dependencies and model weights. It chooses bf16 on Macs with at least 16 GB of memory and 8-bit weights otherwise. You can also choose `./runtime/setup.sh 8bit` or `./runtime/setup.sh bf16`. Run the build in `dist/` or copy it to Applications on the same Mac. The signed local build remembers the project folder so both copies use the same runtime and library. Keep that folder available. After moving the project, rebuild and replace the copy in Applications, or set `VOICESHADOWS_ROOT` to the project's absolute path at launch. Build on each Mac because the bundle contains the local checkout path.
 
+Releases are source only. There is no downloadable app because each build is tied to its own checkout, runtime and model weights. Download the source from the [latest release](https://github.com/ShadowfetchStudio/voiceshadows/releases/latest) or clone the repository, then follow the steps above.
+
 Generation runs locally. VoiceShadows stores recordings, transcripts, scripts and exported takes in the checkout’s ignored `VoiceData/` directory. Back this up before moving or removing the checkout. The downloaded runtime is in `.runtime/`. The app only uses on-device English speech recognition. If recognition is unavailable, type the transcript.
 
 ## Studio tour
