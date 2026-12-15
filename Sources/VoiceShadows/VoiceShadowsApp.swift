@@ -194,7 +194,7 @@ struct ContentView: View {
                                         .foregroundStyle(Color.accentColor).frame(width: 20)
                                     VStack(alignment: .leading) {
                                         Text(voice.name.isEmpty ? "Untitled" : voice.name).lineLimit(1)
-                                        Text(String(format: "%.1fs · %@", voice.effectiveDuration, voice.isReadyForCloning ? "Ready" : "Needs review"))
+                                        Text(String(format: "%.1fs · %@", voice.effectiveDuration, voice.isReadyForCloning && !voice.needsTranscriptReview ? "Ready" : "Needs review"))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()

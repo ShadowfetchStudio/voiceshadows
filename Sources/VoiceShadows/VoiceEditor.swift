@@ -36,6 +36,7 @@ struct VoiceEditor: View {
     @State private var draggingStart: Bool?
     @State private var draft: VoiceReference?
     @State private var scanning = false
+    @State private var reading: ReferenceWindow?
     private var url: URL { store.audioURL(for: voice) }
     private var playing: Bool { player.playingURL == url }
     private var segment: VoiceReference { draft ?? voice }
@@ -51,8 +52,11 @@ struct VoiceEditor: View {
                     }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
                 }
                 HStack {
-                    Text(String(format: "%@   ·   %g kHz   ·   %.2f sec   ·   Peak %.1f dBFS", voice.originalFormat ?? "WAV", Double(voice.sampleRate)/1000, voice.duration, voice.peakDb))
-                    if voice.clipped { Label("Clipped", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    Text(String(format: "%@   ·   %g kHz   ·   %.2f sec", voice.originalFormat ?? "WAV",
+                                Double(voice.sampleRate) / 1000, voice.duration))
+                    if let reading, draft == nil {
+                        Text(String(format: "·   Selected peak %.1f dBFS", reading.peakDb)).monospacedDigit()
+                    }
                 }.foregroundStyle(.secondary)
                 VStack(spacing: 14) {
                     HStack {
@@ -72,6 +76,10 @@ struct VoiceEditor: View {
                         Spacer()
                         boundary(false)
                     }
+                    if let advice = reading?.advice, draft == nil {
+                        Label(advice, systemImage: "waveform.badge.exclamationmark")
+                            .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }.panel()
                 HStack {
                     Text("Transcript").font(.title3.bold())
@@ -80,15 +88,34 @@ struct VoiceEditor: View {
                     Button("Transcribe on Mac", systemImage: "text.bubble") { store.autoTranscribeSelected() }
                         .disabled(store.isTranscribing || !voice.isDurationValid)
                 }
+                if voice.needsTranscriptReview {
+                    HStack(spacing: 12) {
+                        Image(systemName: "text.badge.checkmark").foregroundStyle(.orange)
+                        Text("Trim changed. Check the words against the selected audio.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Words Match") { voice.confirmTranscript() }
+                    }.padding(12).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                }
                 TextEditor(text: $voice.transcript).font(.system(size: 16)).scrollContentBackground(.hidden)
                     .frame(minHeight: 120).panel().accessibilityLabel("Exact transcript")
                 HStack {
                     Text(voice.guidance ?? "Check every word against the selected segment.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Create Speech", systemImage: "arrow.right") { tab = .clone }
-                        .primaryControl().controlSize(.large).disabled(!voice.isReadyForCloning)
+                        .primaryControl().controlSize(.large).disabled(!voice.isReadyForCloning || reading?.signalMissing == true)
                 }
             }.padding(26).frame(maxWidth: 1000)
+        }
+        .task(id: voice.selection) {
+            reading = nil
+            guard voice.isDurationValid else { return }
+            let source = url, range = voice.selection
+            let scan = Task.detached(priority: .utility) {
+                try ReferenceWindow(url: source, start: range.start, end: range.end)
+            }
+            let value = await withTaskCancellationHandler { try? await scan.value } onCancel: { scan.cancel() }
+            if !Task.isCancelled { reading = value }
         }
         .task(id: url) {
             let source = url

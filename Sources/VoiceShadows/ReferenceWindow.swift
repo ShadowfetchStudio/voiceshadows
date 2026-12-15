@@ -4,7 +4,8 @@ import AVFoundation
 struct ReferenceWindow {
     struct Block {
         let db: Double
-        let clipped: Bool
+        let peak: Float
+        var clipped: Bool { peak >= 0.99 }
     }
 
     let blocks: [Block]
@@ -32,9 +33,24 @@ struct ReferenceWindow {
             guard buffer.frameLength == step else { throw CocoaError(.fileReadCorruptFile) }
             var mix = ReferenceMix(channels: Int(format.channelCount))
             try mix.measure(buffer)
-            readings.append(Block(db: 10 * log10(max(1e-6, mix.loudestPower)), clipped: mix.peak >= 0.99))
+            readings.append(Block(db: 10 * log10(max(1e-6, mix.loudestPower)), peak: mix.peak))
         }
         blocks = readings
+    }
+
+    private var peak: Float { blocks.map(\.peak).max() ?? 0 }
+    var peakDb: Double { max(-96, 20 * log10(Double(peak))) }
+    var clipped: Bool { peak >= 0.99 }
+    var signalMissing: Bool { peak < 0.002 }
+    var advice: String? {
+        if signalMissing { return "Very little signal. Select a louder passage or run Check Mic." }
+        if clipped { return "This selection reaches the clipping threshold. Try a quieter section." }
+        let active = blocks.count { $0.db > -48 }
+        if Double(active) < Double(blocks.count) * 0.35 {
+            return "Much of this selection is quiet. Trim long pauses or choose a clearer passage."
+        }
+        if peakDb < -28 { return "Low level. Move closer to the microphone or try Studio Clean." }
+        return nil
     }
 
     /// Keep the score in sync with score_windows in runtime/engine.py.

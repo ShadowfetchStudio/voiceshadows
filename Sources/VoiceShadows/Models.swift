@@ -85,6 +85,29 @@ struct VoiceReference: Identifiable, Codable, Hashable {
     var originalFormat: String?
     var createdAt: Date
 
+    struct Selection: Codable, Hashable {
+        let start: Double
+        let end: Double
+    }
+    var transcriptSelection: Selection?
+    var selection: Selection { Selection(start: trimStart, end: segmentEnd) }
+    var needsTranscriptReview: Bool {
+        hasTranscript && transcriptSelection.map { $0 != selection } == true
+    }
+
+    mutating func confirmTranscript() {
+        transcriptSelection = hasTranscript ? selection : nil
+    }
+
+    mutating func trackTranscript(from previous: Self) {
+        if transcript != previous.transcript {
+            confirmTranscript()
+        } else if hasTranscript && transcriptSelection == nil && selection != previous.selection {
+            // A legacy reference has no saved bounds until it is edited.
+            transcriptSelection = previous.selection
+        }
+    }
+
     var isMP3Source: Bool {
         (originalFormat ?? "").uppercased() == "MP3"
     }

@@ -10,6 +10,14 @@ struct SpeechView: View {
 
     private var enhance: Bool { settings.enhanceMP3(isMP3: store.selectedReference?.isMP3Source == true) }
 
+    private var footer: String {
+        if let issue { return issue }
+        if store.selectedReference?.needsTranscriptReview == true {
+            return "Trim changed. Check the transcript in Edit Voice."
+        }
+        return "48 kHz  ·  24-bit WAV  ·  Processed on this Mac"
+    }
+
     var issue: String? {
         guard let voice = store.selectedReference else { return "Record or import a voice first." }
         return voice.guidance ?? settings.issue(for: script) ?? (store.engineReady ? nil : store.engineStatusMessage)
@@ -98,7 +106,7 @@ struct SpeechView: View {
             if !store.isGenerating {
                 Divider()
                 HStack {
-                    Text(issue ?? "48 kHz  ·  24-bit WAV  ·  Processed on this Mac").foregroundStyle(.secondary)
+                    Text(footer).foregroundStyle(.secondary)
                     Spacer()
                     Button("Generate Speech", systemImage: "waveform") {
                         store.generateSpeech(scriptText: script, settings: settings)

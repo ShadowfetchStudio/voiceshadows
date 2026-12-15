@@ -64,8 +64,9 @@ final class WorkspaceStore: ObservableObject {
     var selectedReference: VoiceReference? {
         get { references.first(where: { $0.id == selectedReferenceId }) }
         set {
-            guard let newValue, let idx = references.firstIndex(where: { $0.id == newValue.id }) else { return }
-            references[idx] = newValue
+            guard var updated = newValue, let idx = references.firstIndex(where: { $0.id == updated.id }) else { return }
+            updated.trackTranscript(from: references[idx])
+            references[idx] = updated
             saveLibrary()
         }
     }
@@ -240,6 +241,7 @@ final class WorkspaceStore: ObservableObject {
                         return
                     }
                     self.references[idx].transcript = text
+                    self.references[idx].confirmTranscript()
                     self.saveLibrary()
                     self.isTranscribing = false
                     self.statusBanner = "Auto-transcription complete. Review and fix any word mismatches for peak cloning accuracy."
