@@ -38,7 +38,7 @@ import Testing
         let tone = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000))
         tone.frameLength = tone.frameCapacity
         let samples = try #require(tone.floatChannelData?[0])
-        for i in 0..<Int(tone.frameLength) { samples[i] = 0.5 * sin(Float(i) * 0.03) }
+        for index in 0..<Int(tone.frameLength) { samples[index] = 0.5 * sin(Float(index) * 0.03) }
         try AVAudioFile(forWriting: source, settings: format.settings).write(from: tone)
         store.references = [voice]
         store.selectedReferenceId = voice.id
@@ -160,5 +160,21 @@ import Testing
     let saved = WorkspaceStore(root: store.projectRoot)
     await saved.openLibrary()
     #expect(saved.generatedClips.first?.duration == 4)
+    #expect(store.statusBanner?.contains("top of Clips") == false)
     #expect(store.errorBanner == nil)
+}
+
+@MainActor @Test func generationLifecycleReadsFinalEventAndDrainsNoisyLogs() async throws {
+    let fixture = try await GenerationFixture(worker: #"""
+        head -c 131072 /dev/zero >&2
+        head -c 131072 /dev/zero
+        echo
+        cp "$reference" "$output"
+        printf '%s' '{"type":"error","message":"Unexpected final event"}'
+        """#)
+    defer { fixture.cleanUp() }
+    fixture.start()
+    try await fixture.wait { !fixture.store.isGenerating }
+    try fixture.checkNoClip()
+    #expect(fixture.store.errorBanner?.contains("Unexpected final event") == true)
 }

@@ -235,7 +235,11 @@ struct ClipsView: View {
                         if !searchFocused { listFocused = true }
                         if let id = session.selectedClip(in: store)?.id { proxy.scrollTo(id) }
                     }
+                    .onChange(of: session.clipsByLength) {
+                        if let id = session.selectedClip(in: store)?.id { proxy.scrollTo(id) }
+                    }
                     .onChange(of: session.selectedClipID) {
+                        if let id = session.selectedClip(in: store)?.id { proxy.scrollTo(id) }
                         if let url = player.playingURL, session.selectedClip(in: store).map({ store.audioURL(for: $0) }) != url {
                             player.stop()
                         }

@@ -59,9 +59,9 @@ func studioEndurance() async throws {
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24000))
         buffer.frameLength = buffer.frameCapacity
         let data = try #require(buffer.floatChannelData)
-        for i in 0..<24000 {
-            data[0][i] = 0.25 * sin(Float(i) * 2 * .pi * 220 / 24000)
-            data[1][i] = -data[0][i]
+        for index in 0..<24000 {
+            data[0][index] = 0.25 * sin(Float(index) * 2 * .pi * 220 / 24000)
+            data[1][index] = -data[0][index]
         }
         for _ in 0..<12 { try file.write(from: buffer) }
     }
@@ -69,10 +69,10 @@ func studioEndurance() async throws {
     store.selectedReferenceId = voice.id
     // Distinct files, with a fixed upper bound on temporary storage.
     try WorkspaceStore.extractTrimmedWAV(inputURL: source, outputURL: preview, trimStart: 0, trimEnd: 0.2)
-    for i in 0..<128 {
-        let settings = SynthesisSettings().resolved(isMP3: false, randomSeed: UInt32(i))
+    for index in 0..<128 {
+        let settings = SynthesisSettings().resolved(isMP3: false, randomSeed: UInt32(index))
         let clip = GeneratedClip(id: UUID(), referenceId: voice.id, referenceName: voice.name,
-            scriptText: "Synthetic \(i).", audioFilename: "clip-\(i).wav", duration: 0.2,
+            scriptText: "Synthetic \(index).", audioFilename: "clip-\(index).wav", duration: 0.2,
             presetLabel: settings.preset.rawValue, createdAt: Date(), settings: settings)
         try fm.copyItem(at: preview, to: store.audioURL(for: clip))
         store.generatedClips.append(clip)

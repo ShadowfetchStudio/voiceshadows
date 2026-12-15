@@ -640,16 +640,25 @@ final class WorkspaceStore: ObservableObject {
         }
         args.append("--parent-pipe")
 
-        let launched = Self.makeEngineProcess(executable: pythonURL, arguments: args)
+        let job = RenderJob(reference: ref, script: cleanedScript, settings: settings,
+                            temporary: tempDir, output: outputURL)
+        runEngine(job, python: pythonURL, arguments: args)
+    }
+
+    private struct RenderJob: Sendable {
+        let reference: VoiceReference
+        let script: String
+        let settings: SynthesisSettings
+        let temporary: URL
+        let output: URL
+    }
+
+    private func runEngine(_ job: RenderJob, python: URL, arguments: [String]) {
+        let launched = Self.makeEngineProcess(executable: python, arguments: arguments)
         let process = launched.process
-        let stdoutPipe = launched.output
-        let stderrPipe = launched.diagnostics
-
-        let refSnapshot = ref
-        let presetLabel = settings.preset.rawValue
-
+        let tempDir = job.temporary
+        let outputURL = job.output
         Task.detached(priority: .userInitiated) {
-            var lastError: String?
             do {
                 // Cancel can arrive before launch, during run(), or after the child
                 // exits. Publish only a started process, then honor a queued cancel.
@@ -660,46 +669,8 @@ final class WorkspaceStore: ObservableObject {
                     if self.cancellationRequested && process.isRunning { process.terminate() }
                 }
                 // Drain both pipes concurrently so verbose model logs cannot stall generation.
-                let diagnostics = Task.detached {
-                    let handle = stderrPipe.fileHandleForReading
-                    var tail = Data()
-                    while true {
-                        let bytes = handle.availableData
-                        if bytes.isEmpty { break }
-                        tail.append(bytes)
-                        tail = tail.suffix(4096)
-                    }
-                    return String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                let handle = stdoutPipe.fileHandleForReading
-                var buffer = Data()
-
-                while true {
-                    let chunk = handle.availableData
-                    if chunk.isEmpty { break }
-                    buffer.append(chunk)
-                    while let range = buffer.firstRange(of: Data([0x0A])) {
-                        let lineData = buffer.subdata(in: 0..<range.lowerBound)
-                        buffer.removeSubrange(0..<range.upperBound)
-                        if let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                           let kind = obj["type"] as? String {
-                            if kind == "progress" {
-                                let completed = obj["completed"] as? Int ?? 0
-                                let total = max(obj["total"] as? Int ?? 1, 1)
-                                let msg = obj["message"] as? String ?? "Synthesizing…"
-                                let pct = max(0.05, min(1.0, Double(completed) / Double(total)))
-                                await MainActor.run {
-                                    guard !self.cancellationRequested else { return }
-                                    self.generationProgress = pct
-                                    self.generationMessage = msg
-                                }
-                            } else if kind == "error" {
-                                lastError = obj["message"] as? String
-                            }
-                        }
-                    }
-                }
-
+                let diagnostics = Task.detached { Self.diagnosticTail(launched.diagnostics) }
+                let lastError = await self.readEngineEvents(launched.output)
                 process.waitUntilExit()
                 let errText = await diagnostics.value
                 try? FileManager.default.removeItem(at: tempDir)
@@ -713,28 +684,7 @@ final class WorkspaceStore: ObservableObject {
                         _ = unlink(outputURL.path)
                         self.reportCancellation()
                     } else if let dur = duration, dur.isFinite, dur > 0 {
-                        let clip = GeneratedClip(
-                            id: UUID(),
-                            referenceId: refSnapshot.id,
-                            referenceName: refSnapshot.name,
-                            scriptText: cleanedScript,
-                            audioFilename: outputFilename,
-                            duration: dur,
-                            presetLabel: presetLabel,
-                            createdAt: Date(),
-                            settings: settings
-                        )
-                        self.generatedClips.insert(clip, at: 0)
-                        guard self.saveLibrary() else {
-                            self.generationMessage = "Library not saved"
-                            self.errorBanner = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
-                            self.bannerAction = .showInFinder(outputURL)
-                            return
-                        }
-                        self.generationProgress = 1.0
-                        self.generationMessage = "Done"
-                        self.statusBanner = "Generated a \(String(format: "%.1f", dur)) s take. It’s at the top of Clips."
-                        self.bannerAction = .showInFinder(outputURL)
+                        self.publish(job, duration: dur)
                     } else {
                         _ = unlink(outputURL.path)
                         let message = lastError ?? (exitCode == 0 ? "The engine didn’t return playable audio. Try again." : nil)
@@ -759,6 +709,86 @@ final class WorkspaceStore: ObservableObject {
                 }
             }
         }
+    }
+
+    private func publish(_ job: RenderJob, duration dur: Double) {
+        let clip = GeneratedClip(
+            id: UUID(),
+            referenceId: job.reference.id,
+            referenceName: job.reference.name,
+            scriptText: job.script,
+            audioFilename: job.output.lastPathComponent,
+            duration: dur,
+            presetLabel: job.settings.preset.rawValue,
+            createdAt: Date(),
+            settings: job.settings
+        )
+        generatedClips.insert(clip, at: 0)
+        guard saveLibrary() else {
+            generationMessage = "Library not saved"
+            errorBanner = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
+            bannerAction = .showInFinder(job.output)
+            return
+        }
+        generationProgress = 1.0
+        generationMessage = "Done"
+        statusBanner = "Generated a \(String(format: "%.1f", dur)) s take. Saved in Clips."
+        bannerAction = .showInFinder(job.output)
+    }
+
+    private nonisolated static func diagnosticTail(_ pipe: Pipe) -> String {
+        var tail = Data()
+        while true {
+            let bytes = pipe.fileHandleForReading.availableData
+            if bytes.isEmpty { break }
+            tail.append(bytes)
+            tail = tail.suffix(4096)
+        }
+        return String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Consume newline-delimited JSON without retaining unbounded model log lines.
+    /// EOF also terminates the last event, even when the worker omitted a newline.
+    private nonisolated func readEngineEvents(_ pipe: Pipe) async -> String? {
+        var line = Data()
+        var discarding = false
+        var lastError: String?
+        while true {
+            let bytes = pipe.fileHandleForReading.availableData
+            var remaining = bytes[...]
+            repeat {
+                let part = remaining.prefix { $0 != 10 }
+                if line.count + part.count > 65536 { discarding = true }
+                if !discarding { line.append(contentsOf: part) }
+                remaining = remaining.dropFirst(part.count)
+                if remaining.isEmpty && !bytes.isEmpty { break }
+                if !discarding, let message = await consumeEvent(line) { lastError = message }
+                discarding = false
+                line.removeAll(keepingCapacity: true)
+                remaining = remaining.dropFirst()
+            } while !remaining.isEmpty
+            if bytes.isEmpty { return lastError }
+        }
+    }
+
+    private nonisolated func consumeEvent(_ data: Data) async -> String? {
+        guard !data.isEmpty, let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        switch event["type"] as? String {
+        case "error":
+            return event["message"] as? String ?? "The voice engine reported an error."
+        case "progress":
+            let completed = event["completed"] as? Int ?? 0
+            let total = max(event["total"] as? Int ?? 1, 1)
+            let message = event["message"] as? String ?? "Synthesizing…"
+            let fraction = max(0.05, min(1.0, Double(completed) / Double(total)))
+            await MainActor.run {
+                guard !self.cancellationRequested else { return }
+                self.generationProgress = fraction
+                self.generationMessage = message
+            }
+        default: break
+        }
+        return nil
     }
 
     nonisolated static func makeEngineProcess(executable: URL, arguments: [String])

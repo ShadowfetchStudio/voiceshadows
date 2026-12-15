@@ -162,7 +162,7 @@ struct EngineSetupView: View {
 
     @ViewBuilder private var setupSteps: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("VoiceShadows generates speech on this Mac with Qwen3-TTS 1.7B Base and MLX. Setup is a one-time download of a Python environment and the model weights, about 5 GB, into the engine folder above.")
+            Text("Setup downloads about 5 GB into the engine folder above. Qwen3-TTS 1.7B Base and MLX then generate speech on this Mac.")
                 .fixedSize(horizontal: false, vertical: true)
             Text("You need an Apple silicon Mac, an internet connection for the download, and uv from astral.sh.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
