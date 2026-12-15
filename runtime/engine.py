@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 import tempfile
 
@@ -306,6 +307,45 @@ def analyze_audio(path: Path) -> None:
     )
 
 
+def adjust_speed(samples, rate: int, speed: float):
+    """Qwen ignores speed. Change tempo locally before final mastering."""
+    if speed == 1.0:
+        return samples
+    import imageio_ffmpeg
+    import numpy as np
+
+    result = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "f32le",
+         "-ar", str(rate), "-ac", "1", "-i", "pipe:0", "-af", f"atempo={speed}",
+         "-f", "f32le", "pipe:1"],
+        input=samples.astype("<f4", copy=False).tobytes(), capture_output=True, check=True,
+    )
+    output = np.frombuffer(result.stdout, dtype="<f4")
+    if not output.size or not np.isfinite(output).all():
+        raise ValueError("Tempo adjustment failed. Try speed 1.0.")
+    return output.copy()
+
+
+def read_segment(path, start, end):
+    import numpy as np
+    import soundfile as sf
+
+    with sf.SoundFile(path) as audio:
+        rate = audio.samplerate
+        first = round(max(0.0, start) * rate)
+        last = min(len(audio), round(end * rate)) if end > 0 else len(audio)
+        if last <= first:
+            raise ValueError("Trim end must be greater than trim start.")
+        duration = (last - first) / rate
+        if not 3.0 <= duration <= 45.0:
+            raise ValueError(f"Reference audio segment is {duration:.1f}s. Keep it between 3 and 45 seconds (12–25s is ideal).")
+        audio.seek(first)
+        data = audio.read(last - first, dtype="float32", always_2d=True)
+        if len(data) != last - first:
+            raise ValueError("Could not read the complete reference segment.")
+        return data.mean(axis=1, dtype=np.float32), rate
+
+
 def synthesize(args) -> None:
     runtime_dir = args.runtime_dir.resolve()
     model_path = runtime_dir / "model"
@@ -319,6 +359,8 @@ def synthesize(args) -> None:
     }:
         raise ValueError("Choose a different output path to preserve your reference and scripts.")
 
+    if not 0.5 <= args.speed <= 2.0:
+        raise ValueError("Choose a speed between 0.5 and 2.0.")
     transcript = read_text(args.transcript_file, "the exact reference transcript")
     script = read_text(args.script_file, "a script")
     if len(script) > MAX_SCRIPT_CHARACTERS:
@@ -340,25 +382,7 @@ def synthesize(args) -> None:
         if args.seed is not None:
             mx.random.seed(args.seed)
 
-        source, source_rate = sf.read(args.reference, dtype="float32", always_2d=True)
-        source = source.mean(axis=1, dtype=np.float32)
-
-        total_duration = len(source) / float(source_rate)
-        trim_start = max(0.0, float(args.trim_start or 0.0))
-        trim_end = float(args.trim_end) if args.trim_end and args.trim_end > 0 else total_duration
-        trim_end = min(total_duration, trim_end)
-        if trim_end <= trim_start:
-            raise ValueError("Trim end must be greater than trim start.")
-
-        start_idx = int(round(trim_start * source_rate))
-        end_idx = int(round(trim_end * source_rate))
-        source = source[start_idx:end_idx]
-
-        duration = len(source) / float(source_rate)
-        if not 3.0 <= duration <= 45.0:
-            raise ValueError(
-                f"Reference audio segment is {duration:.1f}s. Keep it between 3 and 45 seconds (12–25s is ideal)."
-            )
+        source, source_rate = read_segment(args.reference, args.trim_start, args.trim_end)
         if len(transcript) > 2_500:
             raise ValueError("Use a reference transcript under 2,500 characters.")
 
@@ -391,8 +415,7 @@ def synthesize(args) -> None:
             gen_kwargs["top_p"] = float(args.top_p)
         if args.repetition_penalty is not None:
             gen_kwargs["repetition_penalty"] = float(args.repetition_penalty)
-        if args.speed is not None:
-            gen_kwargs["speed"] = float(args.speed)
+
 
         with tempfile.TemporaryDirectory(prefix=".voiceshadows-", dir=args.output.parent) as temporary:
             partial = Path(temporary) / "cloned.wav"
@@ -423,10 +446,11 @@ def synthesize(args) -> None:
                         common = math.gcd(rate, EXPORT_SAMPLE_RATE)
                         samples = resample_poly(samples, EXPORT_SAMPLE_RATE // common, rate // common).astype(np.float32)
 
+                    samples = adjust_speed(samples, EXPORT_SAMPLE_RATE, args.speed)
                     samples = master_output_chunk(samples, EXPORT_SAMPLE_RATE)
                     wav.write(samples)
                     if pause:
-                        wav.write(np.zeros(round(pause * EXPORT_SAMPLE_RATE), dtype=np.float32))
+                        wav.write(np.zeros(round(pause * EXPORT_SAMPLE_RATE / args.speed), dtype=np.float32))
 
             os.replace(partial, args.output)
 

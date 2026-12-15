@@ -79,7 +79,34 @@ def test_edge_wavs() -> None:
     print("[PASS] Synthetic edge WAV analysis (silent & clipped)")
 
 
+def test_tempo():
+    rate = 48000
+    tone = np.sin(2 * math.pi * 440 * np.arange(rate * 3) / rate).astype("float32")
+    assert engine.adjust_speed(tone, rate, 1) is tone
+    for speed in (0.85, 1.15):
+        out = engine.adjust_speed(tone, rate, speed)
+        pitch = np.argmax(abs(np.fft.rfft(out))) * rate / len(out)
+        assert abs(pitch - 440) < 1, pitch
+        assert abs(len(out) / rate - 3 / speed) < 0.04
+        print(f"[PASS] {speed}x tempo: {len(out)/rate:.3f}s, {pitch:.2f} Hz")
+
+
+def test_reference_bounds():
+    for start, end in [(0, 3), (10, 55)]:
+        segment, rate = engine.read_segment(FIXTURE_MP3, start, end)
+        assert len(segment) == rate * (end - start)
+    for start, end in [(4, 3), (0, 2.99), (0, 45.01), (0, 0)]:
+        try:
+            engine.read_segment(FIXTURE_MP3, start, end)
+        except ValueError:
+            continue
+        raise AssertionError((start, end))
+    print("[PASS] Reference selection bounds on long MP3")
+
+
 if __name__ == "__main__":
+    test_tempo()
+    test_reference_bounds()
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()
     test_chunking_edge_cases()
