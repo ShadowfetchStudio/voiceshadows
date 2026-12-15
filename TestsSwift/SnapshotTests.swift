@@ -1,0 +1,150 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+import Testing
+@testable import VoiceShadows
+
+// MARK: - Accessibility and presentation checks
+
+@MainActor @Test func levelMeterDescribesItselfForVoiceOver() {
+    #expect(LevelMeter.accessibilityValue(rmsDb: -96, takePeakDb: nil, clipped: false) == "Not recording")
+    #expect(LevelMeter.accessibilityValue(rmsDb: -18.4, takePeakDb: -6.2, clipped: false) == "-18 dBFS, peak -6 dBFS")
+    #expect(LevelMeter.accessibilityValue(rmsDb: -2, takePeakDb: 0, clipped: true).hasSuffix("clipping"))
+    #expect(LevelMeter.fraction(-60) == 0)
+    #expect(LevelMeter.fraction(-90) == 0)
+    #expect(LevelMeter.fraction(0) == 1)
+    #expect(abs(LevelMeter.fraction(-30) - 0.5) < 0.0001)
+}
+
+@Test func engineStatesAlwaysPairTextWithTheirSymbol() {
+    let states: [EngineState] = [.checking, .ready("Qwen3"), .needsSetup("Run setup"), .busy("Part 1"), .failed("Oops")]
+    #expect(Set(states.map(\.title)).count == states.count, "Color is never the only signal")
+    #expect(Set(states.map(\.symbol)).count == states.count)
+    for state in states {
+        #expect(!state.detail.isEmpty)
+        #expect(NSImage(systemSymbolName: state.symbol, accessibilityDescription: nil) != nil, "\(state.symbol)")
+    }
+    for tab in StudioTab.allCases {
+        #expect(NSImage(systemSymbolName: tab.icon, accessibilityDescription: nil) != nil, "\(tab.icon)")
+    }
+}
+
+@MainActor @Test func generationCaptionShowsPercentAndElapsedTime() {
+    let start = Date(timeIntervalSince1970: 0)
+    #expect(GenerationBar.caption(progress: 0.426, started: nil, now: start) == "43 %")
+    #expect(GenerationBar.caption(progress: 0.5, started: start, now: start.addingTimeInterval(75)) == "50 % · 1:15 elapsed")
+    #expect(RecordingTransport.timecode(83.25) == "01:23.2")
+}
+
+/// Renders a view in an offscreen window so AppKit-backed controls draw too.
+@MainActor private func render<V: View>(_ view: V, size: CGSize, dark: Bool, to url: URL) async throws -> NSBitmapImageRep {
+    _ = NSApplication.shared
+    let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
+    // The window frame normally paints the background; the view cache does not include it.
+    let hosting = NSHostingView(rootView: view
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.colorScheme, dark ? .dark : .light))
+    hosting.frame = CGRect(origin: .zero, size: size)
+    hosting.appearance = appearance
+    // A borderless window far off screen: it draws like a real window but is never visible.
+    let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    // Swift owns the window. Without this, close() releases it a second time.
+    window.isReleasedWhenClosed = false
+    window.appearance = appearance
+    window.contentView = hosting
+    window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+    window.orderFrontRegardless()
+    hosting.layoutSubtreeIfNeeded()
+    // Let async work such as waveform loading finish without blocking other tests.
+    try await Task.sleep(for: .milliseconds(800))
+    hosting.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    // AppKit's view cache. It does not draw materials, sidebar selection or some control
+    // bezels the way the window server does, so use these images to review layout and color,
+    // and check materials in the running app.
+    let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+    appearance.performAsCurrentDrawingAppearance {
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+    }
+    try #require(rep.representation(using: .png, properties: [:])).write(to: url)
+    window.orderOut(nil)
+    window.close()
+    return rep
+}
+
+private func writeTone(_ url: URL, seconds: Double) throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    let count = Int(48000 * seconds)
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+    buffer.frameLength = buffer.frameCapacity
+    for i in 0..<count {
+        let envelope = Float(0.5 + 0.5 * sin(Double(i) / 9000))
+        buffer.floatChannelData![0][i] = 0.3 * envelope * sin(Float(2 * Double.pi * 220 * Double(i) / 48000))
+    }
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+}
+
+/// Set VOICESHADOWS_SNAPSHOT_DIR to write PNGs of the main pages in Light and Dark.
+/// Without it the test still renders each page once to catch layout crashes.
+@MainActor @Test func renderKeyViewsInLightAndDark() async throws {
+    let output = ProcessInfo.processInfo.environment["VOICESHADOWS_SNAPSHOT_DIR"].map { URL(fileURLWithPath: $0) }
+    let folder = output ?? FileManager.default.temporaryDirectory.appendingPathComponent("vs-snapshots-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { if output == nil { try? FileManager.default.removeItem(at: folder) } }
+
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("vs-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "vs-snapshot-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("runtime"), withIntermediateDirectories: true)
+    try Data().write(to: root.appendingPathComponent("runtime/engine.py"))
+    let store = WorkspaceStore(locations: .checkout(root), defaults: defaults)
+    await store.openLibrary()
+    let voiceURL = store.referencesDir.appendingPathComponent("take-demo.wav")
+    try writeTone(voiceURL, seconds: 19)
+    let voice = VoiceReference(id: UUID(), name: "Rainbow Passage — Take 1", audioFilename: "take-demo.wav",
+        transcript: CalibrationScript.all[1].text, source: .recorded, duration: 19, sampleRate: 48000, channels: 1,
+        peakDb: -9, rmsDb: -22, clipped: false, trimStart: 0.4, trimEnd: 18.2, scriptTitle: "Rainbow", createdAt: Date())
+    var settings = SynthesisSettings().resolved(isMP3: false, randomSeed: 2026)
+    settings.speed = 1.05
+    let clips = (0..<3).map { index in
+        GeneratedClip(id: UUID(), referenceId: voice.id, referenceName: voice.name,
+                      scriptText: index == 0 ? CalibrationScript.testComparisonScript : "Take \(index + 1): welcome to the studio.",
+                      audioFilename: "clone-\(index).wav", duration: [12.4, 3.1, 2.7][index],
+                      presetLabel: SynthesisPreset.allCases[index].rawValue,
+                      createdAt: Date().addingTimeInterval(Double(-index) * 3600), settings: settings)
+    }
+    for clip in clips { try writeTone(store.audioURL(for: clip), seconds: 1) }
+    store.references = [voice]
+    store.generatedClips = clips
+    store.selectedReferenceId = voice.id
+
+    let recorder = AudioRecorder(observeDevices: false)
+    recorder.applyDeviceList([AudioInputDevice(id: 1, name: "Studio USB Microphone")], defaultID: 1)
+    recorder.deviceNotice = nil
+    let player = AudioPlayer()
+    let session = StudioSession(defaults: defaults)
+    session.script = "Thanks for listening. This narration was generated on this Mac from a short reference recording."
+    session.selectedClipID = clips[0].id
+
+    let size = CGSize(width: 1160, height: 760)
+    for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        for tab in StudioTab.allCases {
+            session.tab = tab
+            session.showClipInspector = tab == .clips
+            let view = ContentView()
+                .environmentObject(store).environmentObject(recorder).environmentObject(player).environmentObject(session)
+            let rep = try await render(view, size: size, dark: dark,
+                                 to: folder.appendingPathComponent("\(tab.rawValue.replacingOccurrences(of: " ", with: "-"))-\(mode).png"))
+            #expect(rep.pixelsWide >= Int(size.width))
+        }
+        let setup = EngineSetupView(presentedAsSheet: true).environmentObject(store)
+        _ = try await render(setup, size: CGSize(width: 600, height: 640), dark: dark,
+                       to: folder.appendingPathComponent("Engine-Setup-\(mode).png"))
+        let meter = LevelMeter(rmsDb: -20, peakDb: -9, takePeakDb: -6.5, clipped: false).padding().frame(width: 520)
+        _ = try await render(meter, size: CGSize(width: 520, height: 60), dark: dark,
+                       to: folder.appendingPathComponent("Level-Meter-\(mode).png"))
+    }
+}
