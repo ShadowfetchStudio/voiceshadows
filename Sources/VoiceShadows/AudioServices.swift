@@ -20,6 +20,9 @@ final class AudioRecorder: ObservableObject {
         }
     }
     @Published var permissionError: String?
+    /// A take that ended without the Stop button, such as an unplugged microphone.
+    /// The recording view registers it with the passage on screen and clears it.
+    @Published var interruptedTake: URL?
 
     private var engine: AVAudioEngine?
     @Published private(set) var checking = false
@@ -144,15 +147,7 @@ final class AudioRecorder: ObservableObject {
         do {
             let capture = try InputCapture(format: format, destination: destinationURL)
             self.engine = engine
-            self.capture = capture
-            currentURL = destinationURL
-            checking = destinationURL == nil
-            peakDb = -96
-            currentLevelDb = -96
-            didClip = false
-            elapsedSeconds = 0
-            lastFrames = 0
-            waveformSamples = Array(repeating: 0.04, count: 48)
+            begin(capture: capture, url: destinationURL)
 
             // A closure inheriting MainActor isolation traps on the first live input buffer.
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
@@ -160,8 +155,6 @@ final class AudioRecorder: ObservableObject {
             }
             engine.prepare()
             try engine.start()
-            isRecording = true
-            lastBufferTime = .now
             timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.updateMeter() }
             }
@@ -171,12 +164,28 @@ final class AudioRecorder: ObservableObject {
         }
     }
 
-    private func updateMeter() {
+    /// Resets the meters and takes ownership of a capture. Tests drive this without an audio engine.
+    func begin(capture: InputCapture, url: URL?) {
+        self.capture = capture
+        currentURL = url
+        checking = url == nil
+        interruptedTake = nil
+        peakDb = -96
+        currentLevelDb = -96
+        didClip = false
+        elapsedSeconds = 0
+        lastFrames = 0
+        waveformSamples = Array(repeating: 0.04, count: 48)
+        isRecording = true
+        lastBufferTime = .now
+    }
+
+    func updateMeter(now: ContinuousClock.Instant = .now) {
         guard let capture else { return }
         let meter = capture.meter()
         if meter.frames != lastFrames {
             lastFrames = meter.frames
-            lastBufferTime = .now
+            lastBufferTime = now
             elapsedSeconds = meter.seconds
             currentLevelDb = meter.rmsDb
             peakDb = meter.peakDb
@@ -185,10 +194,13 @@ final class AudioRecorder: ObservableObject {
             waveformSamples.append(max(0.04, min(1, (meter.rmsDb + 54) / 48)))
         }
         if meter.error != nil || (checking && meter.seconds >= 4) {
-            stopRecording()
-        } else if lastBufferTime.duration(to: .now) > .seconds(2) {
-            stopRecording()
-            permissionError = "Microphone signal interrupted. Check the device and try again."
+            interruptedTake = stopRecording()
+        } else if lastBufferTime.duration(to: now) > .seconds(2) {
+            let saved = stopRecording()
+            permissionError = saved == nil
+                ? "Microphone signal interrupted. Check the device and try again."
+                : "Microphone signal interrupted. The audio before the interruption was saved. Check the device before recording again."
+            interruptedTake = saved
         }
     }
 
@@ -211,9 +223,22 @@ final class AudioRecorder: ObservableObject {
         currentLevelDb = -96
         waveformSamples = Array(repeating: 0.04, count: 48)
         if checking { checkResult = final }
-        if let error = final.error { permissionError = error; return nil }
-        guard final.frames > 0 else { permissionError = final.advice; return nil }
-        return url
+        let kept = Self.settleTake(at: url, frames: final.frames)
+        if let error = final.error {
+            permissionError = kept == nil ? error : error + " The audio before the problem was saved."
+        } else if final.frames == 0 {
+            permissionError = final.advice
+        }
+        return kept
+    }
+
+    /// Never discard finalized audio. Remove a header-only file so no unlisted
+    /// recording is left in VoiceData where the library cannot show or delete it.
+    nonisolated static func settleTake(at url: URL?, frames: Int64) -> URL? {
+        guard let url else { return nil }
+        if frames > 0 { return url }
+        try? FileManager.default.removeItem(at: url)
+        return nil
     }
 
 }

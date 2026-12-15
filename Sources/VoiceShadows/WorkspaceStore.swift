@@ -424,14 +424,12 @@ final class WorkspaceStore: ObservableObject {
         if let seed = Int(settings.seedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
             args.append(contentsOf: ["--seed", "\(seed)"])
         }
+        args.append("--parent-pipe")
 
-        let process = Process()
-        process.executableURL = pythonURL
-        process.arguments = args
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+        let launched = Self.makeEngineProcess(executable: pythonURL, arguments: args)
+        let process = launched.process
+        let stdoutPipe = launched.output
+        let stderrPipe = launched.diagnostics
         self.activeProcess = process
 
         let refSnapshot = ref
@@ -522,6 +520,21 @@ final class WorkspaceStore: ObservableObject {
                 }
             }
         }
+    }
+
+    nonisolated static func makeEngineProcess(executable: URL, arguments: [String])
+        -> (process: Process, output: Pipe, diagnostics: Pipe) {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        let output = Pipe()
+        let diagnostics = Pipe()
+        process.standardOutput = output
+        process.standardError = diagnostics
+        // The app keeps the write end open until it exits. With --parent-pipe the engine
+        // treats EOF as a cancel, so a quit, crash or force quit cannot orphan it.
+        process.standardInput = Pipe()
+        return (process, output, diagnostics)
     }
 
     func cancelGeneration() {

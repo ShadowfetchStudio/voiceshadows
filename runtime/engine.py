@@ -12,6 +12,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 PROTOCOL = sys.stdout
 CHUNK_CHARACTERS = 300
@@ -621,6 +623,34 @@ def handle_cancel(_signal, _frame):
     raise KeyboardInterrupt
 
 
+PARENT_EXIT_GRACE_SECONDS = 15.0
+
+
+def watch_parent_pipe(stream=None) -> threading.Thread:
+    """Stop when the app that launched the engine goes away.
+
+    The app holds the write end of stdin open for the engine's lifetime. A quit, crash or force
+    quit closes it, so EOF means nobody will collect the output. Cancel the same way as the
+    Cancel button. If the main thread is inside a long native call, exit after a grace period
+    rather than keep running as an orphan with the model in memory.
+    """
+    stream = stream if stream is not None else sys.stdin.buffer
+
+    def wait() -> None:
+        try:
+            while stream.read(4096):
+                pass
+        except (OSError, ValueError):
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(PARENT_EXIT_GRACE_SECONDS)
+        os._exit(130)
+
+    watcher = threading.Thread(target=wait, name="voiceshadows-parent-pipe", daemon=True)
+    watcher.start()
+    return watcher
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--analyze", type=Path, default=None, help="Analyze an audio file (WAV/MP3) and exit")
@@ -638,8 +668,12 @@ def main() -> int:
     parser.add_argument("--repetition-penalty", type=float, default=1.5)
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--parent-pipe", action="store_true",
+                        help="Exit when stdin closes. The app passes this so a quit or crash cannot orphan the engine.")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, handle_cancel)
+    if args.parent_pipe:
+        watch_parent_pipe()
 
     try:
         if args.analyze is not None:

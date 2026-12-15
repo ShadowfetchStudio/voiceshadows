@@ -76,6 +76,11 @@ struct RecordingView: View {
             if recorder.requesting { recorder.stopRecording() }
             else if recorder.isRecording { record() }
         }
+        .onChange(of: recorder.interruptedTake) { _, url in
+            guard let url else { return }
+            recorder.interruptedTake = nil
+            register(url)
+        }
     }
 
     private var deck: some View {
@@ -138,12 +143,16 @@ struct RecordingView: View {
     private func record() {
         if recorder.isRecording {
             guard let url = recorder.stopRecording() else { return }
-            let customPassage = CalibrationScript(id: "custom", title: "Custom Passage", badge: "", estimatedSeconds: 0, phoneticFocus: "", enunciationTip: "", text: custom)
-            store.registerRecordedTake(url: url, script: useCustom ? customPassage : passage)
+            register(url)
         } else {
             player.stop()
             recorder.requestPermissionAndStart(to: store.makeNewRecordingURL())
         }
+    }
+
+    private func register(_ url: URL) {
+        let customPassage = CalibrationScript(id: "custom", title: "Custom Passage", badge: "", estimatedSeconds: 0, phoneticFocus: "", enunciationTip: "", text: custom)
+        store.registerRecordedTake(url: url, script: useCustom ? customPassage : passage)
     }
 }
 

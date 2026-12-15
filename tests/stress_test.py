@@ -312,7 +312,54 @@ def test_reference_bounds():
     print("[PASS] Reference selection bounds on long MP3")
 
 
+ENGINE_HARNESS = """
+import sys, time
+sys.path.insert(0, sys.argv.pop(1))
+import engine
+def stalled(args):
+    engine.emit("progress", completed=0, total=1, message="synthesizing")
+    time.sleep(30)
+engine.synthesize = stalled
+sys.exit(engine.main())
+"""
+
+
+def test_engine_exits_when_app_disappears():
+    """An app quit, crash or force quit closes the lifeline pipe. The engine must not keep running."""
+    import time
+    with tempfile.TemporaryDirectory(prefix="vs-lifeline-") as tmp:
+        text = Path(tmp) / "words.txt"
+        text.write_text("Testing.")
+        base = [str(PYTHON), "-c", ENGINE_HARNESS, str(ROOT / "runtime"), "--reference", str(text),
+                "--transcript-file", str(text), "--script-file", str(text), "--output", str(Path(tmp) / "out.wav")]
+        for lifeline in (True, False):
+            process = subprocess.Popen(base + (["--parent-pipe"] if lifeline else []), stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                assert json.loads(process.stdout.readline())["type"] == "progress", process.stderr.read()
+                started = time.monotonic()
+                process.stdin.close()
+                if lifeline:
+                    assert process.wait(timeout=5) == 130, process.stderr.read()
+                    assert time.monotonic() - started < 2
+                else:
+                    # Command-line runs keep working when stdin is closed or redirected.
+                    try:
+                        process.wait(timeout=1.5)
+                        raise AssertionError(f"Engine exited without a lifeline: {process.returncode}")
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdout.close()
+                process.stderr.close()
+    print("[PASS] Engine stops within 2 s when the app's lifeline pipe closes")
+
+
 if __name__ == "__main__":
+    test_engine_exits_when_app_disappears()
     test_tempo()
     test_stereo_and_signal()
     test_quality_scoring()
