@@ -6,12 +6,15 @@ struct InputMeter: Sendable {
     var rmsDb: Float = -96
     var peakDb: Float = -96
     var error: String?
+    var hasSignal = false
+    var digitalSilence: Bool { frames > 0 && !hasSignal }
 
     var seconds: Double { Double(frames) / InputCapture.rate }
     var clipped: Bool { peakDb >= 20 * log10(Float(0.99)) }
     var advice: String {
         if let error { return error }
         if frames == 0 { return "No audio frames arrived. Reconnect the microphone or choose another input." }
+        if digitalSilence { return "The mic sent digital silence. Check its mute switch or reconnect it, then try again." }
         if peakDb < -60 { return "Very little signal. Check mute and input gain, then speak during the check." }
         if clipped { return "Clipping detected. Reduce the input level and check again." }
         if peakDb > -3 { return "Little headroom. Lower the input level slightly." }
@@ -30,6 +33,8 @@ final class InputCapture: @unchecked Sendable {
     private var file: AVAudioFile?
     private var reading = InputMeter()
     private var finished = false
+    private var channelChosen = false
+    private var inputFrames: Int64 = 0
 
     init(format: AVAudioFormat, destination: URL?) throws {
         guard format.sampleRate > 0, format.channelCount > 0,
@@ -56,6 +61,18 @@ final class InputCapture: @unchecked Sendable {
     func consume(_ buffer: AVAudioPCMBuffer) {
         lock.withLock {
             guard !finished, reading.error == nil, buffer.frameLength > 0 else { return }
+            inputFrames += Int64(buffer.frameLength)
+            // Some audio interfaces send the mic on channel two. The default
+            // AVAudioConverter mono route only takes the first channel. Choose
+            // once when a signal arrives so polarity cannot jump mid-take.
+            if !channelChosen && buffer.format.channelCount > 1 {
+                var levels = ReferenceMix(channels: Int(buffer.format.channelCount))
+                do { try levels.measure(buffer) } catch { reading.error = error.localizedDescription; return }
+                if levels.loudestPower >= 0.0005 * 0.0005 {
+                    if let channel = levels.channel { converter.channelMap = [NSNumber(value: channel)] }
+                    channelChosen = true
+                }
+            }
             let audio: AVAudioPCMBuffer
             if buffer.format == converter.outputFormat {
                 audio = buffer
@@ -93,30 +110,58 @@ final class InputCapture: @unchecked Sendable {
                 }
                 audio = converted
             }
-            guard let samples = audio.floatChannelData?[0] else {
-                reading.error = "Could not read microphone samples."
+            append(audio)
+        }
+    }
+
+    // Called only while holding the capture lock.
+    private func append(_ audio: AVAudioPCMBuffer) {
+        guard let samples = audio.floatChannelData?[0] else {
+            reading.error = "Could not read microphone samples."
+            return
+        }
+        let count = Int(audio.frameLength)
+        guard count > 0 else { return }
+        var sum: Float = 0
+        var peak: Float = 0
+        for i in 0..<count {
+            sum += samples[i] * samples[i]
+            peak = max(peak, abs(samples[i]))
+        }
+        guard sum.isFinite else {
+            reading.error = "The microphone returned invalid audio samples."
+            return
+        }
+        do { try file?.write(from: audio) }
+        catch {
+            reading.error = "Could not write audio. " + error.localizedDescription
+            return
+        }
+        reading.frames += Int64(count)
+        reading.rmsDb = max(-96, 20 * log10(sqrt(sum / Float(count))))
+        reading.peakDb = max(reading.peakDb, 20 * log10(peak))
+        reading.hasSignal = reading.hasSignal || peak > 0
+    }
+
+    private func flushResampler() {
+        let inputRate = converter.inputFormat.sampleRate
+        guard inputRate != Self.rate, let converted, reading.error == nil else { return }
+        let expected = Int64((Double(inputFrames) * Self.rate / inputRate).rounded())
+        while reading.frames < expected {
+            var error: NSError?
+            converted.frameLength = 0
+            let status = converter.convert(to: converted, error: &error) { _, state in
+                state.pointee = .endOfStream
+                return nil
+            }
+            guard status != .error, error == nil else {
+                reading.error = error?.localizedDescription ?? "Could not finish microphone conversion."
                 return
             }
-            let count = Int(audio.frameLength)
-            guard count > 0 else { return }
-            var sum: Float = 0
-            var peak: Float = 0
-            for i in 0..<count {
-                sum += samples[i] * samples[i]
-                peak = max(peak, abs(samples[i]))
-            }
-            guard sum.isFinite else {
-                reading.error = "The microphone returned invalid audio samples."
-                return
-            }
-            do { try file?.write(from: audio) }
-            catch {
-                reading.error = "Could not write audio. " + error.localizedDescription
-                return
-            }
-            reading.frames += Int64(count)
-            reading.rmsDb = max(-96, 20 * log10(sqrt(sum / Float(count))))
-            reading.peakDb = max(reading.peakDb, 20 * log10(peak))
+            guard converted.frameLength > 0 else { break }
+            converted.frameLength = AVAudioFrameCount(min(Int64(converted.frameLength), expected - reading.frames))
+            append(converted)
+            if reading.error != nil || status == .endOfStream { break }
         }
     }
 
@@ -125,7 +170,9 @@ final class InputCapture: @unchecked Sendable {
     @discardableResult
     func finish() -> InputMeter {
         lock.withLock {
+            guard !finished else { return reading }
             finished = true
+            flushResampler()
             file?.close()
             file = nil
             return reading

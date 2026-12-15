@@ -46,6 +46,12 @@ func captureOnAudioThread(sampleRate: Double) async throws {
     samples.update(repeating: 0, count: 4800)
     capture.consume(buffer)
     #expect(capture.meter().peakDb < -80)
+    #expect(capture.meter().digitalSilence)
+    #expect(capture.meter().advice.contains("digital silence"))
+    samples.update(repeating: 0.000001, count: 4800)
+    capture.consume(buffer)
+    #expect(!capture.meter().digitalSilence)
+    #expect(capture.meter().advice.contains("Very little signal"))
     samples.update(repeating: 1, count: 4800)
     capture.consume(buffer)
     samples.update(repeating: 0, count: 4800)
@@ -54,7 +60,7 @@ func captureOnAudioThread(sampleRate: Double) async throws {
     #expect(final.clipped)
     #expect(final.peakDb > -0.1)
     #expect(final.rmsDb < -80)
-    #expect(final.frames == 14400, "frames \(final.frames)")
+    #expect(final.frames == 19200, "frames \(final.frames)")
 }
 
 @Test func stereoInputRetainsEachFrameIncludingShortFinalBuffer() throws {
@@ -78,4 +84,46 @@ func captureOnAudioThread(sampleRate: Double) async throws {
         clipped: false, trimStart: 0, trimEnd: 0, createdAt: Date())
     #expect(!silent.isReadyForCloning)
     #expect(silent.guidance?.contains("Check Mic") == true)
+}
+
+@Test(arguments: [16000.0, 24000.0, 44100.0, 48000.0, 96000.0])
+func converterFlushesShortBuffersAtStop(sampleRate: Double) throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+    let capture = try InputCapture(format: format, destination: nil)
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048)!
+    let sourceFrames = Int(sampleRate * 1.25) + 113
+    var remaining = sourceFrames
+    while remaining > 0 {
+        let count = min(remaining, 2048)
+        buffer.frameLength = AVAudioFrameCount(count)
+        let data = buffer.floatChannelData![0]
+        for i in 0..<count {
+            data[i] = Float(0.2 * sin(2 * Double.pi * 440 * Double(sourceFrames - remaining + i) / sampleRate))
+        }
+        capture.consume(buffer)
+        remaining -= count
+    }
+    let meter = capture.finish()
+    let expected = Int64((Double(sourceFrames) * InputCapture.rate / sampleRate).rounded())
+    #expect(meter.error == nil)
+    #expect(abs(meter.frames - expected) <= 1, "Got \(meter.frames) expected \(expected)")
+    #expect(capture.finish().frames == meter.frames)
+}
+
+@Test(arguments: [-1.0, 0.0, 1.0])
+func stereoMicrophoneRetainsAudioWithQuietOrOppositeLeftChannel(scale: Double) throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+    let capture = try InputCapture(format: format, destination: nil)
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
+    buffer.frameLength = 4800
+    for side in 0..<2 { buffer.floatChannelData![side].update(repeating: 0, count: 4800) }
+    capture.consume(buffer)
+    for i in 0..<4800 {
+        let value = Float(0.25 * sin(2 * Double.pi * 440 * Double(i) / 48000))
+        buffer.floatChannelData![0][i] = value * Float(scale)
+        buffer.floatChannelData![1][i] = value
+    }
+    capture.consume(buffer)
+    let meter = capture.finish()
+    #expect(abs(meter.peakDb + 12.04) < 0.25, "Peak \(meter.peakDb)")
 }

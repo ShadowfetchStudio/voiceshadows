@@ -73,3 +73,9 @@ Tests cover selection-specific levels, legacy metadata, relaunch, text edits, co
 A bundle copied out of dist could resolve the wrong engine directory. The local build now stamps its project root into the generated Info.plist before signing. Resolution tests cover explicit overrides, a relocated dist checkout, an installed copy, a different launch directory and a disconnected project. Missing workspaces no longer create an empty library.
 
 A malformed snapshot used to look like a new library and could be overwritten. Startup now validates the metadata first and keeps writes disabled until it succeeds. A signed negative test also exposed a blocking macOS disk request during launch. File access moved off the UI thread. The normal workspace launch reached the local engine without overrides, and synthetic decode-failure, preservation and retry tests passed. A separate scratch path remained waiting on macOS access during this pass. Test external-drive permission prompts and disconnects on a second Mac.
+
+### Capture follow-up
+
+An independent four-second AVCapture session received 192,000 valid 16-bit samples, all zero, from the same single-channel USB device. Check Mic now distinguishes all-zero frames from a low nonzero signal. The app never changes system mute or gain.
+
+Stricter synthetic tests exposed 25–144 missing frames after resampling at 16, 24, 44.1 and 96 kHz and a silent right-only stereo microphone. The converter now drains at stop and chooses a fallback channel once signal arrives. Across five input rates including 48 kHz, final duration was within one frame of the expected count. Right-only, inverted and matching stereo tests passed after an initial silent buffer. The full suite passed with 23 Swift tests. Next, verify on a USB interface with two physical inputs and a live nonzero signal.

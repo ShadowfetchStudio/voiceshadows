@@ -125,8 +125,8 @@ struct RecordingView: View {
                 Text("Speak at your normal volume for four seconds. No audio is saved.")
             } else if let result = recorder.checkResult {
                 Label(String(format: "%.1f s  ·  Peak %.1f dBFS  ·  %@", result.seconds, result.peakDb, result.advice),
-                      systemImage: result.clipped ? "exclamationmark.triangle" : "waveform")
-                    .foregroundStyle(result.clipped ? Color.orange : .secondary)
+                      systemImage: result.clipped || result.digitalSilence ? "exclamationmark.triangle" : "waveform")
+                    .foregroundStyle(result.clipped || result.digitalSilence ? Color.orange : .secondary)
                     .font(.callout)
             }
         }
