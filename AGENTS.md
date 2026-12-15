@@ -5,3 +5,7 @@ For each fix or upgrade, read docs/LEARNING.md and identify the affected paths i
 Keep voice recordings, transcripts, model weights and local diagnostics out of Git and test reports. Use synthetic audio or the existing test fixture. Follow the parent workspace rules.
 
 Shared agent notes (profile, architecture, known issues, backlog, handoff) are in `.ai-learning/`. Start with `.ai-learning/SESSION_HANDOFF.md`.
+
+## ShadowCode product reviews
+
+For substantial workflow changes, use [the weighted score and five jobs](docs/PRODUCT-EXCELLENCE.md). Record the baseline revision, actual observations, regressions, discarded approaches, after score and unresolved checks. Keep engineering, design and clean-user checks separate. A score cannot waive data loss, privacy or distribution blockers. Never count features toward the score.

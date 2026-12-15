@@ -2,7 +2,7 @@
 
 A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
-[See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+[See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
 
 ## Features
 
@@ -28,7 +28,7 @@ Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https:/
 
 `install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
 
-The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.4 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
+The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.5 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
 
 To update just the engine packages in a configured checkout, quit VoiceShadows and run `uv pip install --python .runtime/venv/bin/python --index-url https://pypi.org/simple -r runtime/requirements.txt`. This keeps existing model weights. Only select trusted engine folders. Their Python interpreter runs with your account’s permissions.
 
@@ -61,6 +61,8 @@ To install the engine for a portable copy by hand:
 
 **Create Speech** keeps Generate Speech and any blocking instructions visible below the editor. Use Sample asks before replacing a draft. Copy important draft text before replacing it or quitting.
 
+**Compare readings.** Generate the same script more than once, select one version in Clips and choose **Next Take** (⇧⌘]). The control appears when at least two matching takes are available in the current search. It cycles in library order even when sorted by duration. It starts playback from idle, keeps a paused take paused and transfers your relative position between recordings. Different pauses or phrasing may move a word. The highlighted take is the one you export.
+
 **Clips** shows the voice, duration, script preview, preset and date. Use the toolbar to export the selected result, or the row menu for more actions. Search hides nonmatching clips and clears a hidden selection. In the inspector, Restore Voice and Settings loads the saved script, controls and original voice with its current trim. Reuse Script keeps your current voice and controls.
 
 ## Studio tour
@@ -80,6 +82,7 @@ If a WAV is missing at launch, VoiceShadows keeps the saved information. A missi
 
 | Action | Keys |
 | --- | --- |
+| Next take of the same script | ⇧⌘] |
 | New recording (Record page) | ⌘N |
 | Import audio | ⌘O |
 | Export selected clip | ⌘E |

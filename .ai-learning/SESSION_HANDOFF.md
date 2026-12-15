@@ -1,4 +1,10 @@
-# Session handoff · 2026-12-15 · VoiceShadows 1.4.0 build 6
+# VoiceShadows 1.5.0 build 7 · 2026-12-15
+
+Start with [the product scorecard](../docs/PRODUCT-EXCELLENCE.md) and [learning log](../docs/LEARNING.md). App code at 983fc26, including asynchronous opt-in tracing. The workflow to protect is auditioning visible matching scripts without losing the playback position, selection or paused state. Next, test with a narrator and different speech cadences. The JSON representation is more compact. Keep the synchronous write cost under review.
+
+Use the same runtime and checks described below. Run the full suite through scripts/check.sh to serialize the AppKit and model workloads. Keep the previous signed 1.4.0 archive private under dist.
+
+## Earlier session · 2026-12-15 · VoiceShadows 1.4.0 build 6
 
 The last app code change is 75abcfe. See [the illustrated review](../docs/1.4-REVIEW.md) for the coverage matrix, measurements, tradeoffs and remaining checks. See [the learning log](../docs/LEARNING.md) for regression history.
 

@@ -5,5 +5,5 @@
 3. Install a `--portable` build on a second Mac and run the setup command from the sheet end to end.
 4. Undo for trim and transcript confirmation through `UndoManager`.
 5. Generation stall watchdog (KNOWN_ISSUES 1) with per-chunk timing from the engine.
-6. A/B compare mode in Clips (alternate two selected takes at the same position).
+6. Test Next Take with natural pauses and varied speeds. Check whether users need phrase alignment beyond proportional position.
 7. Developer ID signing, notarization and a third-party license notice file.

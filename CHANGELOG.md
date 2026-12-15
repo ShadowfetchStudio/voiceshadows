@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 — 2026-12-15
+
+- Switch between visible takes of the same script in Clips with Next Take or ⇧⌘]. Keep the same relative playback position and pause state. Export or reuse the selected version.
+- Recheck clip availability before playing. Keep the current take selected if another file disappears.
+- Save smaller library indexes using the existing JSON format. No migration or engine update is required.
+- Keep the window responsive when an optional diagnostic trace destination is blocked.
+- Add the ShadowCode scorecard, repeatable workflow checks and serialized release validation.
+
 ## 1.4.0 — 2026-12-15
 
 ### Studio
