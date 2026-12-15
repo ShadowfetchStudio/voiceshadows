@@ -358,7 +358,44 @@ def test_engine_exits_when_app_disappears():
     print("[PASS] Engine stops within 2 s when the app's lifeline pipe closes")
 
 
+FINISHING_HARNESS = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import engine
+def finished(args):
+    engine.emit("progress", completed=1, total=1, message="done")
+engine.synthesize = finished
+sys.exit(engine.main())
+"""
+
+
+def test_engine_finishes_cleanly_while_app_holds_lifeline():
+    """The app keeps the lifeline open while waiting for the exit code. A finished engine must
+    exit 0 rather than abort at shutdown with the watcher thread inside a stdin read."""
+    with tempfile.TemporaryDirectory(prefix="vs-lifeline-") as tmp:
+        text = Path(tmp) / "words.txt"
+        text.write_text("Testing.")
+        command = [str(PYTHON), "-c", FINISHING_HARNESS, str(ROOT / "runtime"), "--reference", str(text),
+                   "--transcript-file", str(text), "--script-file", str(text), "--output", str(Path(tmp) / "out.wav"),
+                   "--parent-pipe"]
+        for attempt in range(5):
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                code = process.wait(timeout=20)
+                errors = process.stderr.read().decode()
+                assert code == 0 and "Fatal Python error" not in errors, (attempt, code, errors[-400:])
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
+    print("[PASS] Engine exits 0 after finishing while the app holds its lifeline")
+
+
 if __name__ == "__main__":
+    test_engine_finishes_cleanly_while_app_holds_lifeline()
     test_engine_exits_when_app_disappears()
     test_tempo()
     test_stereo_and_signal()

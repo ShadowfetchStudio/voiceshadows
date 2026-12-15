@@ -670,6 +670,10 @@ final class WorkspaceStore: ObservableObject {
 
                 let exitCode = process.terminationStatus
                 let produced = exitCode == 0 && FileManager.default.fileExists(atPath: outputURL.path)
+                if !produced {
+                    // A failed run never lists its output, so don't leave it in the library folder.
+                    try? FileManager.default.removeItem(at: outputURL)
+                }
                 let dur = produced ? ((try? Self.analyzeWAV(at: outputURL).duration) ?? 0) : 0
                 await MainActor.run {
                     self.activeProcess = nil

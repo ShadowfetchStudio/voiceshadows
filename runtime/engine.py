@@ -634,11 +634,21 @@ def watch_parent_pipe(stream=None) -> threading.Thread:
     Cancel button. If the main thread is inside a long native call, exit after a grace period
     rather than keep running as an orphan with the model in memory.
     """
-    stream = stream if stream is not None else sys.stdin.buffer
+    # Read the raw descriptor, not sys.stdin.buffer. A daemon thread blocked inside a buffered
+    # read holds the reader's lock, and interpreter shutdown then aborts with "could not acquire
+    # lock for <_io.BufferedReader name='<stdin>'>". That turned every finished generation
+    # into a crash exit while the app held the lifeline open.
+    if stream is not None:
+        read = stream.read
+    else:
+        descriptor = sys.stdin.fileno()
+
+        def read(size: int) -> bytes:
+            return os.read(descriptor, size)
 
     def wait() -> None:
         try:
-            while stream.read(4096):
+            while read(4096):
                 pass
         except (OSError, ValueError):
             pass
