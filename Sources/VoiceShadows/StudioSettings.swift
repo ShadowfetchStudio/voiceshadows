@@ -164,7 +164,7 @@ struct EngineSetupView: View {
 
     @ViewBuilder private var setupSteps: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Setup downloads about 5 GB into the engine folder above. Qwen3-TTS 1.7B Base and MLX then generate speech on this Mac.")
+            Text("Setup may download up to about 5 GB into the engine folder above. Qwen3-TTS 1.7B Base and MLX then generate speech on this Mac.")
                 .fixedSize(horizontal: false, vertical: true)
             Text("You need an Apple silicon Mac, an internet connection for the download, and uv from astral.sh.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -185,7 +185,7 @@ struct EngineSetupView: View {
                 .font(.callout.monospaced()).textSelection(.enabled)
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityLabel("Setup command")
+                .accessibilityLabel("Setup command, \(command)")
             HStack {
                 Button(copied ? "Copied" : "Copy Command", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     NSPasteboard.general.clearContents()

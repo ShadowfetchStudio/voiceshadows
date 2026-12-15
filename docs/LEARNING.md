@@ -246,3 +246,7 @@ A generated three-second test signal lost both quiet edges before normalization,
 An empty reference encoder and missing weight file both passed the old readiness check. An 8-bit config with a stale bf16 marker displayed the wrong precision. All three assertions failed before the fix and passed after inspecting the linked config and checking file sizes. Setup now builds a quoted command from a segmented precision choice. Seven compact checks passed.
 
 The first meter text merged with the timer and lost its label. Put the label in its accessible text. macOS still groups it with elapsed time but exposes the live value. With VoiceOver enabled the four-second shortcut check spoke one completion message matching the visual peak and advice. VoiceOver can itself feed a microphone over speakers. Recommend headphones. One worker handshake timed out amid concurrent inference. Three focused reruns passed without changing the deadline, followed by the full run. See [the 1.8 review](1.8-REVIEW.md).
+
+### 1.8 · Verify a spoken value, not just a label
+
+The live setup selector showed 8-bit while the accessible preview said only “Setup command”. Include the actual command in its label. Verified automatic and 8-bit previews on the installed app. Both full suites passed 94 Swift cases with endurance skipped, 20 Python stress checks and bf16 synthesis. The first suite also used 8-bit in the portable workflow. Do not interpret the initial worker timeout as resolved without a controlled reproduction. Record room conditions and speaker bleed for future mic checks.

@@ -16,3 +16,7 @@ Flaky or environment notes: the snapshot test first crashed the test process (NS
 ## 1.7 · 2026-12-15
 
 91 Swift passes, separate release endurance passes, 19 Python passes, real local synthesis and two signed install modes. [Review](../docs/1.7-REVIEW.md)
+
+## 1.8 · 2026-12-15
+
+Two complete runs, 94 Swift passes each, separate endurance skipped, 20 Python checks and bf16 smoke. Inverted stereo 8-bit smoke passed. See [live VoiceOver and timeout evidence](../docs/1.8-REVIEW.md).

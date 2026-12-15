@@ -7,7 +7,7 @@ VoiceShadows is a local voice studio for Apple silicon Macs running macOS 15 or 
 - Checks: `./scripts/check.sh [--model]` runs `swift test`, `tests/stress_test.py` and `swift build -c release -Xswiftc -warnings-as-errors`. With `--model`, it also runs `tests/model_smoke.py`. `SWIFT_SCRATCH_PATH` moves build products out of the repo.
 - Install: `scripts/install.sh` (Release, Apple Development for team MJ53Q33F9P or ad hoc, staged replacement into `${INSTALL_DIR:-/Applications}`). `scripts/build-app.sh [--portable] [--output DIR]`.
 - Locations: a checkout build uses `VoiceData/` and `.runtime/` beside the code; any other copy uses `~/Library/Application Support/VoiceShadows/{VoiceData,Runtime}` with the engine bundled in `Contents/Resources/runtime/`. See README "First launch and where things live".
-- Version: 1.7.0 (build 9) in `Resources/Info.plist`.
+- Version: 1.8.0 (build 10) in `Resources/Info.plist`.
 - Private data lives in `VoiceData/`, `.runtime/` and `dist/` (all ignored by Git) or in `~/Library/Application Support/VoiceShadows`. Never commit or quote it. Use VOICESHADOWS_ROOT or VOICESHADOWS_SUPPORT to isolate synthetic libraries. Preferences are still shared by bundle ID.
 
 The main log is [docs/LEARNING.md](../docs/LEARNING.md). These files summarize it and point back to it.

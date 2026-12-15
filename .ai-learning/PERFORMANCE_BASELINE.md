@@ -59,3 +59,7 @@ Measurements depend on the machine and source. Quality numbers are in [docs/LEAR
 ## 1.7 · 2026-12-15
 
 Two 60-second runs gave active p95 of 123.74 and 44.06 ms. Repeat under controlled load before drawing conclusions. [Review](../docs/1.7-REVIEW.md)
+
+## 1.8 · 2026-12-15
+
+Six matched renders took 36.811 s with bf16 and 22.086 s with 8-bit. See [timing boundaries and conditions](../docs/1.8-REVIEW.md). Compare repeated runs in both orders before changing defaults.

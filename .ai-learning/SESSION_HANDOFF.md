@@ -1,3 +1,7 @@
+# VoiceShadows 1.8.0 build 10 · 2026-12-15
+
+Read [the comparison](../docs/1.8-REVIEW.md) and [five workflows](REVIEW-1.8.md). Preserve soft edges, peak plus activity checks and the one-shot screen reader announcement. Test a consenting speaker with headphones, long natural prose, full VoiceOver navigation and an 8 GB machine next. Keep real audio and model files out of Git. The previous signed app is archived under dist/Rollback-1.7.0.
+
 # VoiceShadows 1.7.0 build 9 · 2026-12-15
 
 Start with [render recovery](../docs/1.7-REVIEW.md) and [five workflows](REVIEW-1.7.md). Retain the distinction between last progress and verified output. Protect new edits during completion. Test a real microphone signal, VoiceOver, quit under MLX load and 8-bit performance next. Prior signed bundle retained privately in dist/Rollback-1.6.0.

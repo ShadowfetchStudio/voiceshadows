@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0 — 2026-12-15
+
+- Flag a brief tap during Check Mic. Expose live levels as text and announce the result once through VoiceOver.
+- Preserve soft onsets and endings during generated audio mastering.
+- Choose the model in setup instructions. Check the linked model configuration and reject missing or empty weights.
+- Report render time and audio duration in the quality probe. See [the paired comparison](docs/1.8-REVIEW.md).
+
 ## 1.7.0 — 2026-12-15
 
 - Save a script as plain text with ⌘S. Get a reminder before quitting with new words. Keep editing when an earlier take finishes.

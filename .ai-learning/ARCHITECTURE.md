@@ -32,3 +32,7 @@ The store keeps at most one text-save task. The first change starts a 350 ms clo
 ## 1.7 termination and publication
 
 StudioSession compares the current script with saved text. StudioAppDelegate handles native quit decisions before cancelling work or flushing the library. A render may complete while the editor has newer content. Consult shouldReveal before switching tabs. WorkspaceStore keeps the last progress date, owns the cancellation task and rechecks child identity before escalating. Worker progress stops at 99 percent until output inspection and library persistence succeed.
+
+## 1.8 · Capture and setup
+
+InputCapture accumulates fixed 20 ms energy windows after 48 kHz conversion. ContentView announces the result only on the transition out of checking. SetupPrecision changes only the command preview. EngineInspection checks the resolved model files. Preserve the separation between chosen setup and active inference.

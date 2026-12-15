@@ -2,7 +2,7 @@
 
 A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
-[1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+[1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
 
 ## Features
 
@@ -24,11 +24,11 @@ Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https:/
 ./scripts/install.sh               # or: build, sign and install into /Applications
 ```
 
-`setup.sh` chooses bf16 weights on Macs with at least 16 GB of memory and 8-bit weights otherwise. Pass `bf16` or `8bit` to choose.
+`setup.sh` chooses bf16 weights on Macs with at least 16 GB of memory and 8-bit weights otherwise. Pass `bf16` or `8bit` to choose. In Settings → Voice Engine → Setup instructions, select Automatic, 8-bit or BF16, then copy the command. Finish any active render, run the command in Terminal and click Check Again. Selecting an option only changes the command. The engine status shows the active checkpoint. Both model folders can coexist and take additional space.
 
 `install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
 
-The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.7 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
+The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.8 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
 
 To update just the engine packages in a configured checkout, quit VoiceShadows and run `uv pip install --python .runtime/venv/bin/python --index-url https://pypi.org/simple -r runtime/requirements.txt`. This keeps existing model weights. Only select trusted engine folders. Their Python interpreter runs with your account’s permissions.
 
@@ -107,6 +107,8 @@ If a WAV is missing at launch, VoiceShadows keeps the saved information. A missi
 Space, J, K and L act only when you aren't typing in a text field.
 
 ## Getting a closer match
+
+Use headphones with VoiceOver to keep spoken feedback out of the microphone. In Record, press ⌥⌘R and speak for four seconds. VoiceOver announces the peak and advice at the end. A brief sound can produce a strong peak, so the check also looks for sustained input. A successful level check cannot identify speech or certify a quiet room.
 
 1. Record 12–25 seconds of one speaker in a quiet space. Use a natural pace. If Check Mic reports digital silence, check the hardware mute switch and connection, select the intended input and try again. If it reports clipping, lower the input gain and record a fresh take.
 2. Select 3–45 seconds and play the selection. Listen for cut-off consonants, music or a second speaker. The suggested interval uses changes in level, pauses and clipping, so review it by ear. A new import preserves both stereo channels. If an older import lost audio during conversion, import the original again.
