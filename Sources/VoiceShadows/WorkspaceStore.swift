@@ -91,7 +91,7 @@ final class WorkspaceStore: ObservableObject {
            fm.fileExists(atPath: config.path),
            fm.fileExists(atPath: engineScriptURL.path) {
             engineReady = true
-            engineStatusMessage = "Qwen3-TTS 1.7B Base (bf16 · Apple Silicon MLX) Ready"
+            engineStatusMessage = "Qwen3-TTS 1.7B Base · Apple Silicon MLX"
         } else {
             engineReady = false
             engineStatusMessage = "Local MLX engine not initialized. Run runtime/setup.sh."
@@ -250,8 +250,18 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    private func moveToTrash(_ url: URL) -> Bool {
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            return true
+        } catch {
+            errorBanner = "Could not move audio to Trash. " + error.localizedDescription
+            return false
+        }
+    }
+
     func deleteReference(_ ref: VoiceReference) {
-        try? FileManager.default.removeItem(at: audioURL(for: ref))
+        guard moveToTrash(audioURL(for: ref)) else { return }
         references.removeAll(where: { $0.id == ref.id })
         if selectedReferenceId == ref.id {
             selectedReferenceId = references.first?.id
@@ -260,7 +270,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func deleteClip(_ clip: GeneratedClip) {
-        try? FileManager.default.removeItem(at: audioURL(for: clip))
+        guard moveToTrash(audioURL(for: clip)) else { return }
         generatedClips.removeAll(where: { $0.id == clip.id })
         saveLibrary()
     }
@@ -291,12 +301,9 @@ final class WorkspaceStore: ObservableObject {
             errorBanner = "Select or record a voice reference first."
             return
         }
-        guard ref.hasTranscript else {
-            errorBanner = "Add the exact verbatim transcript for \"\(ref.name)\" before cloning."
-            return
-        }
-        guard ref.isDurationValid else {
-            errorBanner = "Reference audio segment must be between 3 and 45 seconds (adjust Trim Start / End if needed)."
+        guard !isGenerating else { return }
+        if let issue = ref.guidance ?? settings.issue(for: scriptText) {
+            errorBanner = issue
             return
         }
         let cleanedScript = scriptText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -350,7 +357,7 @@ final class WorkspaceStore: ObservableObject {
         if settings.cleanAudio {
             args.append("--clean-audio")
         }
-        if settings.mp3Optimize || ref.isMP3Source {
+        if settings.mp3Optimize {
             args.append("--mp3-optimize")
         }
         if let seed = Int(settings.seedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -488,7 +495,7 @@ final class WorkspaceStore: ObservableObject {
         if let snap = try? decoder.decode(LibrarySnapshot.self, from: data) {
             self.references = snap.references.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
             self.generatedClips = snap.generatedClips.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
-            self.selectedReferenceId = snap.selectedReferenceId ?? self.references.first?.id
+            self.selectedReferenceId = self.references.first { $0.id == snap.selectedReferenceId }?.id ?? self.references.first?.id
         }
     }
 

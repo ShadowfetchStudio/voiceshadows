@@ -99,7 +99,7 @@ struct VoiceReference: Identifiable, Codable, Hashable {
     }
 
     var isDurationValid: Bool {
-        effectiveDuration >= 3.0 && effectiveDuration <= 45.0
+        trimStart >= 0 && trimEnd >= 0 && effectiveDuration >= 3.0 - 1e-8 && effectiveDuration <= 45.0 + 1e-8
     }
 
     var hasTranscript: Bool {
@@ -107,7 +107,7 @@ struct VoiceReference: Identifiable, Codable, Hashable {
     }
 
     var isReadyForCloning: Bool {
-        isDurationValid && hasTranscript
+        guidance == nil
     }
 }
 
@@ -176,4 +176,49 @@ struct AudioAnalysis: Codable {
 struct AudioInputDevice: Identifiable, Hashable {
     let id: UInt32
     let name: String
+}
+
+extension VoiceReference {
+    var segmentEnd: Double { trimEnd == 0 ? duration : min(trimEnd, duration) }
+
+    mutating func moveBoundary(start: Bool, to seconds: Double) {
+        guard seconds.isFinite else { return }
+        let value = (seconds * 100).rounded() / 100
+        let minimum = min(duration, 3)
+        if start {
+            trimStart = min(max(0, value), max(0, segmentEnd - minimum))
+        } else {
+            trimEnd = min(duration, max(trimStart + minimum, value))
+        }
+    }
+
+    var guidance: String? {
+        if !isDurationValid { return "Select 3–45 seconds of speech." }
+        if !hasTranscript { return "Add a transcript for the selected audio." }
+        if transcript.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > 2500 {
+            return "Shorten the transcript to 2,500 characters."
+        }
+        return nil
+    }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || name.localizedStandardContains(query) || transcript.localizedStandardContains(query)
+    }
+}
+
+extension SynthesisSettings {
+    func issue(for script: String) -> String? {
+        let text = script.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "Enter a script to generate speech." }
+        if text.unicodeScalars.count > 50000 { return "Shorten the script to 50,000 characters." }
+        let seed = seedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !seed.isEmpty && UInt32(seed) == nil { return "Use a seed from 0 to 4,294,967,295 or leave it blank." }
+        return nil
+    }
+}
+
+extension GeneratedClip {
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || [referenceName, presetLabel, scriptText].contains { $0.localizedStandardContains(query) }
+    }
 }
