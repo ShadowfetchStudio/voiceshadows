@@ -72,6 +72,34 @@ def test_soft_reference_edges():
     print("[PASS] Reference trim preserves soft speech at five input levels and ignores a peak")
 
 
+def test_quiet_reference_leveling():
+    rate = 24000
+    t = np.arange(6 * rate) / rate
+    voice = np.where(t % 0.5 < 0.32, np.sin(2 * np.pi * 240 * t), 0.0)
+    noise = np.random.default_rng(23).standard_normal(len(t))
+
+    def level(samples):
+        return 10 * np.log10(np.mean(np.square(samples)))
+
+    def cleaned(samples):
+        audio = engine.condition_reference_audio(samples.astype("float32"), rate)
+        assert np.isfinite(audio).all() and np.max(np.abs(audio)) < 0.842
+        return audio
+
+    quiet = 0.008 * voice + 0.000005 * noise
+    result = cleaned(quiet)
+    assert -25 < level(result) < -20, level(result)
+    assert level(result) - level(quiet) <= 24.1
+    mixed = simulate_input(0.01 * voice, rate, 0, 20)
+    for x in (0.002 * noise, 0.015 * voice + 0.002 * noise, mixed):
+        lift = level(cleaned(x)) - level(x)
+        assert lift <= 12.1, lift
+    assert abs(level(cleaned(0.2 * voice)) - level(cleaned(0.016 * voice))) < 1
+    quiet[3 * rate] = 0.98
+    cleaned(quiet)
+    print("[PASS] Quiet speech lift, stationary noise, noisy speech and peak limits")
+
+
 def test_limiter():
     rate = 48000
     tone = (0.1 * np.sin(2 * np.pi * 440 * np.arange(3 * rate) / rate)).astype("float32")
@@ -295,6 +323,7 @@ if __name__ == "__main__":
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()
     test_soft_reference_edges()
+    test_quiet_reference_leveling()
     test_limiter()
     test_mp3_override()
     test_chunking_edge_cases()

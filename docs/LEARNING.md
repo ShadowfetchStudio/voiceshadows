@@ -26,7 +26,9 @@ The model emitted a Transformers configuration warning while loading qwen3_tts. 
 
 Seven Swift tests, Python stress checks, release build and model test passed. The smoke test yielded 1.477 s of mono 48 kHz PCM24 audio. The Transformers warning persists. Live recording and subjective listening remain untested.
 
-## 1.2 development · loader
+## 1.2.0 · 2026-12-15
+
+### Model loading
 
 A traceback showed MLX Audio calling Transformers AutoTokenizer for a Qwen3-TTS Base model. Transformers 5.27.1 had no matching config entry and fell back to an untyped class. The engine now verifies the checkpoint type and registers a tokenizer metadata config only if missing. MLX still loads the weights, and tokenizer_config.json still selects the text tokenizer. No logs are filtered and no downloaded files are edited.
 
@@ -135,3 +137,19 @@ The improvement on the quiet case concerns transcript alignment and intelligibil
 ### Audio fixture diagnostics
 
 A warnings-as-errors compile passed but the Swift test log contained four Core Audio messages about unsupported non-interleaved audio files. The new stereo fixture reused an in-memory format for its CAF file. Its writer now requests interleaved storage and asserts the on-disk format. The four channel cases passed, and the 28-test Swift run, Python stress suite and release build completed without the format diagnostic. Continue checking runtime messages separately from compiler diagnostics.
+
+### Leveling very quiet references
+
+At low gain, a fixed active-sample threshold counted mostly peaks. The previous 4× gain cap left a clean synthetic passage at −35.0 dBFS RMS. Studio Clean now checks the quiet and loud parts of the reference in 20 ms frames. It allows extra gain only when those levels are clearly separated. The gain is capped at 16× and the increase is limited by a projected background level of −50 dBFS. The existing −1.5 dBFS peak cap still applies.
+
+The quiet synthetic test now reaches −23.0 dBFS RMS. The stationary noise, noisy speech and isolated peak tests passed. A second run across 160 combinations of voice, level, hiss and enhancement produced sample-identical prepared references before and after extracting the gain helper. The following comparisons use the adaptive trim in both columns.
+
+| Case | Plain and timed output edits before → after | Mean speaker cosine before → after | Prepared reference edits before → after |
+| --- | --- | --- | --- |
+| bf16, −30 dB | 1 and 0 → 0 and 0 | 0.982818 → 0.985940 | 2 → 1 |
+| bf16, two additional voices at −27 dB | 0 and 0 → 0 and 0 | 0.984736 → 0.987290 | 0 → 2 |
+| 8-bit, −30 dB with 20 dB signal-to-noise ratio | 0 and 0 → 0 and 0 | 0.961211 → 0.961211 | 2 → 2 |
+
+Each row covers six renders with 98 target words and two references with 80 words. The first gain attempt dropped the noisy 8-bit score to 0.953051 and raised a noisy test signal by 16.48 dB. The final version requires about 30 dB of contrast between quiet and loud frames and introduces extra gain gradually over the next 6 dB. For four voices across ten input levels and three noise levels, all 120 noisy model inputs exactly matched the trim-only version. Of 40 clean inputs, 19 stayed unchanged and 21 matched the tested gain increase. A fresh 8-bit synthesis run reproduced the baseline speaker score and peak on the noisy case.
+
+All 28 Swift tests, 15 Python stress tests, the release build and both model checks passed. The optional probe also ran without Whisper. A final restore in the installed app reproduced the 72,960-frame WAV from the workspace build byte for byte. Keep the distinction between transcription and resemblance. These are synthetic sources and the same model supplies the speaker metric. A useful next check is a blind comparison of quiet and ordinary speech from the same consenting speaker on a microphone delivering a nonzero signal.

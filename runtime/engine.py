@@ -162,6 +162,32 @@ def should_enhance_mp3(reference: Path, override: bool | None) -> bool:
     return reference.suffix.lower() == ".mp3" if override is None else override
 
 
+def quiet_reference_gain(samples, sample_rate: int, target_rms: float):
+    """Allow more than 4× gain only when distinct quiet gaps support it."""
+    import numpy as np
+
+    width = max(1, round(0.02 * sample_rate))
+    frames = samples[:len(samples) // width * width].reshape(-1, width)
+    if not len(frames):
+        return 4.0
+    levels = np.sqrt(np.mean(np.square(frames), axis=1))
+    floor, quiet, speech = np.percentile(levels, [5, 10, 95])
+    # Require about 30 dB between quiet gaps and speech. A second check
+    # against the quieter tenth keeps brief digital dropouts from deciding.
+    contrast = speech / max(floor, 1e-8)
+    if contrast <= 32 or speech <= max(quiet * 6, 0.001):
+        return 4.0
+    # A fixed sample cutoff can leave only the peaks of a quiet voice.
+    active = samples[np.abs(samples) > min(0.008, speech * 0.04)]
+    if active.size <= 128:
+        return 4.0
+    rms = float(np.sqrt(np.mean(np.square(active))))
+    # Introduce extra gain gradually over the next 6 dB. Stop increasing
+    # it if the projected quiet level would exceed −50 dBFS.
+    cap = 4.0 + 12.0 * min(1.0, contrast / 32.0 - 1.0)
+    return min(target_rms / rms, cap, max(4.0, 0.00316 / max(quiet, 1e-8)))
+
+
 def condition_reference_audio(samples, sample_rate: int, mp3_optimize: bool = False):
     """Studio-clean reference audio: DC removal, 75 Hz de-rumble, MP3 presence restoration, silence trim, RMS leveling."""
     import numpy as np
@@ -185,7 +211,9 @@ def condition_reference_audio(samples, sample_rate: int, mp3_optimize: bool = Fa
     rms = float(np.sqrt(np.mean(np.square(active)))) if active.size > 128 else float(np.sqrt(np.mean(np.square(samples))))
     if rms > 1e-4:
         target_rms = 10.0 ** (-20.0 / 20.0)  # 0.10
-        gain = min(target_rms / rms, 4.0)
+        gain = target_rms / rms
+        if gain >= 4.0:
+            gain = quiet_reference_gain(samples, sample_rate, target_rms)
         peak_after = float(np.max(abs_s)) * gain
         max_peak = 10.0 ** (-1.5 / 20.0)  # 0.841
         if peak_after > max_peak:
