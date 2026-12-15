@@ -50,6 +50,37 @@ def test_mp3_conditioning_dsp() -> None:
     print(f"[PASS] MP3 conditioning DSP: rms={rms_db:.1f} dB, peak={peak_db:.1f} dB, clean 150ms boundary")
 
 
+def test_limiter():
+    rate = 48000
+    tone = (0.1 * np.sin(2 * np.pi * 440 * np.arange(3 * rate) / rate)).astype("float32")
+    tone[6000] = 0.99
+    tone[-2000] = -0.99
+    result = engine.master_output_chunk(tone, rate)
+    assert result.dtype == np.float32 and len(result) == len(tone)
+    assert result[0] == result[-1] == 0
+    assert np.isfinite(result).all() and 0.88 < np.max(np.abs(result)) <= 0.8911
+    # A peak elsewhere in the sentence must not distort quiet, sustained vowels.
+    spectrum = np.abs(np.fft.rfft(result[rate:2 * rate]))
+    thd = np.linalg.norm(spectrum[880::440]) / spectrum[440] * 100
+    assert thd < 0.001, f"Unexpected harmonic distortion {thd:.6f}%"
+    print(f"[PASS] Transient limiting, quiet tone THD {thd:.8f}%")
+
+    for rate in (24000, 48000):
+        rng = np.random.default_rng(291)
+        for length in (3, 250, rate):
+            signal = rng.normal(0, 0.075, length).astype("float32")
+            signal[::2021] += 2.0
+            out = engine.master_output_chunk(signal, rate)
+            assert np.isfinite(out).all() and np.max(np.abs(out)) <= 0.8911
+    for invalid in (np.zeros(10000), np.full(10000, 0.3), np.array([1, np.nan, 0]), np.array([])):
+        try:
+            engine.master_output_chunk(invalid, rate)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid output should not be exported")
+    print("[PASS] Bounded peaks and invalid output rejection")
+
+
 def test_mp3_override():
     assert engine.should_enhance_mp3(Path("voice.MP3"), None)
     assert not engine.should_enhance_mp3(Path("voice.wav"), None)
@@ -117,6 +148,7 @@ if __name__ == "__main__":
     test_reference_bounds()
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()
+    test_limiter()
     test_mp3_override()
     test_chunking_edge_cases()
     test_edge_wavs()

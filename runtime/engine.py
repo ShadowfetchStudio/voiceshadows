@@ -203,10 +203,14 @@ def condition_reference_audio(samples, sample_rate: int, mp3_optimize: bool = Fa
 
 
 def master_output_chunk(samples, sample_rate: int):
-    """Broadcast-ready mastering: trim excess dead air, level active speech to -18 dBFS RMS, soft-limit at -1 dBFS."""
+    """Level speech toward -18 dBFS RMS and limit only the neighborhood of peaks."""
     import numpy as np
 
-    samples = samples - np.mean(samples, dtype=np.float32)
+    if not samples.size or not np.isfinite(samples).all():
+        raise ValueError("The voice engine produced invalid audio. Try another seed.")
+    samples = samples - np.mean(samples, dtype=np.float64).astype(np.float32)
+    if np.max(np.abs(samples)) < 1e-4:
+        raise ValueError("The voice engine produced silence. Check the transcript and reference.")
     # Trim excessive leading/trailing dead silence from generated chunk (> 80ms)
     thresh = 10.0 ** (-44.0 / 20.0)
     nz = np.where(np.abs(samples) > thresh)[0]
@@ -224,16 +228,26 @@ def master_output_chunk(samples, sample_rate: int):
         gain = min(target_rms / rms, 5.0)
         samples = (samples * gain).astype(np.float32)
 
-    # Gentle soft-knee limiter above 0.82 to prevent harsh digital clipping at -1 dBFS (0.891)
-    peak = float(np.max(np.abs(samples)))
-    if peak > 0.891:
-        samples = (0.891 * np.tanh(samples / 0.891)).astype(np.float32)
+    # A 10 ms lookahead and release keep isolated peaks from saturating the
+    # whole sentence. Every gain in the smoothing window includes the current
+    # sample's ceiling, so smoothing cannot push a peak back over the limit.
+    ceiling = 0.891
+    magnitude = np.abs(samples)
+    if np.max(magnitude) > ceiling:
+        from scipy.ndimage import minimum_filter1d, uniform_filter1d
+
+        width = 2 * round(sample_rate * 0.005) + 1
+        gains = ceiling / np.maximum(magnitude, ceiling)
+        held = minimum_filter1d(gains, width, mode="nearest")
+        samples *= uniform_filter1d(held, width, mode="nearest")
 
     fade = min(len(samples) // 2, sample_rate // 125)
     if fade:
         ramp = np.linspace(0, 1, fade, dtype=np.float32)
         samples[:fade] *= ramp
         samples[-fade:] *= ramp[::-1]
+    if not np.isfinite(samples).all() or np.max(np.abs(samples)) < 1e-4:
+        raise ValueError("No audible speech remained after mastering. Try a different reference.")
     return samples
 
 
