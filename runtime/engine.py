@@ -107,14 +107,18 @@ def trim_edge_silence(samples, sample_rate: int, threshold_db: float = -42.0, pa
 
     if samples.size < int(sample_rate * 0.5):
         return samples
-    thresh = 10.0 ** (threshold_db / 20.0)
     win = max(1, int(sample_rate * 0.02))
     n_frames = len(samples) // win
     if n_frames < 4:
         return samples
     frames = samples[: n_frames * win].reshape(n_frames, win)
     rms = np.sqrt(np.mean(np.square(frames), axis=1))
-    active = np.where(rms > thresh)[0]
+    # A fixed gate can delete entire words before quiet takes are leveled.
+    # Track sustained speech 28 dB down from the louder frames, ignoring
+    # isolated peaks. Keep the absolute setting as an upper bound.
+    speech_level = float(np.percentile(rms, 95))
+    thresh = min(10.0 ** (threshold_db / 20.0), speech_level * 10.0 ** (-28.0 / 20.0))
+    active = np.flatnonzero(rms > thresh)
     if active.size == 0:
         return samples
     pad = int(round((pad_ms / 1000.0) * sample_rate))

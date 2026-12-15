@@ -46,13 +46,30 @@ def score_decodes(target, plain, timed):
     return edits, other_edits, words, difference > 0
 
 
+def simulate_input(samples, rate, gain_db, snr_db):
+    """Attenuate a synthetic reference or add repeatable hiss and mains hum."""
+    source = samples.astype(np.float32, copy=True)
+    if snr_db is not None:
+        t = np.arange(len(source)) / rate
+        noise = np.random.default_rng(9187).standard_normal(len(source)) + np.sin(2 * np.pi * 60 * t)
+        source += noise * (np.std(source) / np.std(noise)) * 10 ** (-snr_db / 20)
+        source /= max(1.0, float(np.max(np.abs(source))))
+    return source * 10 ** (gain_db / 20)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, default=ROOT / ".runtime")
     parser.add_argument("--whisper-dir", type=Path, help="Optional local Whisper base.en directory for word comparisons")
     parser.add_argument("--voices", nargs="+", default=["Samantha", "Daniel"], help="Installed English macOS voices")
     parser.add_argument("--modes", nargs="+", choices=MODES, default=["studio"])
+    parser.add_argument("--input-gain-db", type=float, default=0, help="Reference gain from -36 to 0 dB")
+    parser.add_argument("--noise-snr-db", type=float, help="Add synthetic background at a 10–60 dB signal-to-noise ratio")
     args = parser.parse_args()
+    if not -36 <= args.input_gain_db <= 0:
+        parser.error("--input-gain-db must be between -36 and 0.")
+    if args.noise_snr_db is not None and not 10 <= args.noise_snr_db <= 60:
+        parser.error("--noise-snr-db must be between 10 and 60.")
     if args.whisper_dir and not (args.whisper_dir / "config.json").is_file():
         parser.error("Supply an already downloaded Whisper model directory or omit --whisper-dir.")
     runtime = args.runtime_dir.resolve()
@@ -79,6 +96,7 @@ def main():
         return vector / norm
 
     results = {mode: [] for mode in args.modes}
+    references = {mode: [] for mode in args.modes}
     with tempfile.TemporaryDirectory(prefix="vs-probe-") as tmp:
         reference = Path(tmp) / "reference.aiff"
         output = Path(tmp) / "output.wav"
@@ -86,8 +104,14 @@ def main():
             subprocess.run(["say", "-v", voice, "-r", "155", "-o", reference, PASSAGE], check=True)
             raw, rate = engine.read_segment(reference, 0, 0)
             speaker = embedding(engine.resample_audio(raw, rate, engine.MODEL_SAMPLE_RATE))
+            # Always compare output identity with the original clean reference.
+            source = simulate_input(raw, rate, args.input_gain_db, args.noise_snr_db)
             for mode, scores in results.items():
-                cleaned = engine.prepare_reference(raw, rate, clean=mode != "raw", enhance=mode == "emphasis")
+                cleaned = engine.prepare_reference(source, rate, clean=mode != "raw", enhance=mode == "emphasis")
+                if recognizer:
+                    sf.write(output, cleaned, engine.MODEL_SAMPLE_RATE, subtype="PCM_24")
+                    decoded = recognizer.generate(str(output), return_timestamps=False, temperature=0.0).text
+                    references[mode].append(word_edits(PASSAGE, decoded))
                 for i, prompt in enumerate(PROMPTS):
                     mx.random.seed(124 + 11 * i)
                     pieces = model.generate(
@@ -116,10 +140,13 @@ def main():
 
     for mode, scores in results.items():
         similarity, peak, errors, timed_errors, words, disagreements = zip(*scores)
-        report = dict(mode=mode, renders=len(scores), mean_speaker_cosine=round(statistics.mean(similarity), 6),
+        report = dict(mode=mode, input_gain_db=args.input_gain_db, noise_snr_db=args.noise_snr_db,
+                      renders=len(scores), mean_speaker_cosine=round(statistics.mean(similarity), 6),
                       max_peak=round(max(peak), 6))
         if recognizer:
-            report.update(word_edits=sum(errors), timed_word_edits=sum(timed_errors),
+            ref_errors, ref_words = zip(*references[mode])
+            report.update(reference_edits=sum(ref_errors), reference_words=sum(ref_words),
+                          word_edits=sum(errors), timed_word_edits=sum(timed_errors),
                           target_words=sum(words), disagreeing_renders=sum(disagreements))
         print(json.dumps(report))
 

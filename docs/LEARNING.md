@@ -115,3 +115,19 @@ The stored values remain System, Light and Dark. The raw-value test and the full
 A reference or output missing at launch was dropped from memory and disappeared from the metadata at the next save. The initial regression lost the settings, the transcript and the clip. Startup now keeps unavailable voices out of the active list while preserving their metadata. A clip with missing audio still exposes its script and, when the original source is present, Restore. The removal prompt for that entry explains that audio stays in place. A test verifies a file returned after launch survives removal of its offline entry.
 
 The installed app opened a synthetic library with one source and one output set aside. Playback and export were disabled for that output. Restore recovered the exact script, seed and controls. After saving, every field of both references and all six clips matched the originals. Returning the WAVs and relaunching restored both voices and all six playback, export and restore buttons. Three focused tests and the full suite passed with 28 Swift tests. Availability is checked at startup. Reopen the app after returning files. A future pass could refresh the list on drive reconnect.
+
+### Quiet words and background noise
+
+The fixed −42 dBFS trim cut 3.958 s off the end of an 11.343 s synthetic reference attenuated by 30 dB. Whisper found 15 edits in its 40 words compared with one at the original level. A separate synthetic signal with quiet first and last words lost two seconds. The new threshold follows the 95th percentile of 20 ms RMS levels with 28 dB of headroom below it, capped at the original threshold. This preserves soft edges even with a single loud transient.
+
+The two synthetic voices kept consistent start and end points at 0, −12, −24, −30 and −36 dB input gain. Across those ten prepared references the total word edits fell from 22 to 7 out of 400. The following bf16 comparisons use two voices, three prompts and matching seeds. Reference edits use one plain decode per voice. The last two edit columns use the same generated WAVs.
+
+| Input and processing | Reference edits | Plain output edits | Timed output edits | Mean speaker cosine |
+| --- | ---: | ---: | ---: | ---: |
+| −30 dB, original trim | 16/80 | 42/98 | 42/98 | 0.983943 |
+| −30 dB, adaptive trim | 2/80 | 1/98 | 0/98 | 0.982818 |
+| Original level, adaptive trim | 1/80 | 0/98 | 0/98 | 0.987204 |
+| −12 dB with 20 dB signal-to-noise ratio, Studio Clean | 2/80 | 0/98 | 0/98 | 0.950105 |
+| −12 dB with 20 dB signal-to-noise ratio, raw | 2/80 | 0/98 | 0/98 | 0.952173 |
+
+The improvement on the quiet case concerns transcript alignment and intelligibility. The cosine estimate did not rise. Simulated hiss and 60 Hz hum reduced the speaker score even with perfect word recognition. Studio Clean cannot isolate voices from a noisy room. Test quiet recordings and very different speaking styles with listeners before generalizing these results.

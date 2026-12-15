@@ -36,7 +36,7 @@ If a WAV is missing at launch, VoiceShadows keeps the saved information. A missi
 1. Record 12–25 seconds of one speaker in a quiet space. Use a natural pace. If Check Mic reports digital silence, check the hardware mute switch and connection, select the intended input and try again. If it reports clipping, lower the input gain and record a fresh take.
 2. Select 3–45 seconds and play the selection. Listen for cut-off consonants, music or a second speaker. The suggested interval uses changes in level, pauses and clipping, so review it by ear. A new import preserves both stereo channels. If an older import lost audio during conversion, import the original again.
 3. Match the transcript to the selection, including repeated words. A trim change preserves your text and prompts a review. Edit it, run **Transcribe on Mac** or choose **Words Match** after checking the audio.
-4. Start with Precision Enunciation. **Studio Clean** reduces rumble, trims dead air and levels the reference. **MP3 enhancement** on Auto boosts upper frequencies only for imported MP3s. Choose Off to compare without the boost. Increase the repetition penalty above 1.50 only if syllables repeat.
+4. Start with Precision Enunciation. **Studio Clean** reduces rumble, detects quiet edges relative to the recording level and levels the reference. **MP3 enhancement** on Auto boosts upper frequencies only for imported MP3s. Choose Off to compare without the boost. Increase the repetition penalty above 1.50 only if syllables repeat.
 5. Compare changes using the same seed. A blank seed chooses a new value for each take and saves it with the clip. **Restore** uses the current trim and transcript of the original voice. Output can vary after editing the voice or changing the model or app version. **Clip actions → Reuse Script** keeps the current voice and controls.
 
 ## Regression checks
@@ -49,4 +49,6 @@ For a repeatable comparison of processing modes using two synthetic voices and t
 .runtime/venv/bin/python tests/quality_probe.py --modes studio raw emphasis higher-penalty
 ```
 
-The probe uses installed English macOS voices. Override the pair with `--voices` if needed. It reports sample peaks and the generator's own speaker embedding similarity. Add `--whisper-dir` with the path to an already downloaded Whisper base.en model for local word-edit counts. It compares a plain transcription with a timestamped one and reports disagreements. The test uses temporary audio files and removes them on completion. These measurements help catch regressions. Judge resemblance and natural delivery by listening.
+Use `--voices` to choose other installed English macOS voices. Add `--input-gain-db -30` for quiet references or `--noise-snr-db 20` for a repeatable blend of hiss and 60 Hz hum. Combine the flags to test both. The probe reports output peaks and compares the generator's speaker embedding with the clean reference.
+
+Add `--whisper-dir` with the path to local Whisper base.en weights for separate word-edit counts on prepared references and generated speech. It reports disagreements between plain and timestamped transcriptions of the generated audio. The probe removes temporary audio on completion. These measurements help catch regressions. Judge resemblance and natural delivery by listening.

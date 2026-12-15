@@ -16,7 +16,7 @@ FIXTURE_MP3 = ROOT / "tests/fixtures/librivox_sample_128kb.mp3"
 
 sys.path.insert(0, str(ROOT / "runtime"))
 import engine  # noqa: E402
-from quality_probe import score_decodes, word_edits  # noqa: E402
+from quality_probe import score_decodes, simulate_input, word_edits  # noqa: E402
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
 
@@ -50,6 +50,26 @@ def test_mp3_conditioning_dsp() -> None:
     tail_rms = float(np.sqrt(np.mean(out[-int(sr * 0.12) :] ** 2)))
     assert tail_rms < 1e-4, f"Expected clean trailing silence pad, got rms={tail_rms}"
     print(f"[PASS] MP3 conditioning DSP: rms={rms_db:.1f} dB, peak={peak_db:.1f} dB, clean 150ms boundary")
+
+
+def test_soft_reference_edges():
+    # A quiet first and last word with a stronger middle and one loud click.
+    # Scaling the whole take should not cut words away from its transcript.
+    rate = 24000
+    wave = np.zeros(8 * rate, np.float32)
+    tone = 0.18 * np.sin(2 * np.pi * 220 * np.arange(rate) / rate)
+    wave[rate:-rate] = np.tile(tone, 6)
+    wave[rate:2 * rate] *= 0.05
+    wave[-2 * rate:-rate] *= 0.05
+    for gain_db in [0, -12, -24, -30, -36]:
+        take = wave * (10 ** (gain_db / 20))
+        take[3 * rate] = 0.98
+        trimmed = engine.trim_edge_silence(take, rate)
+        pad = round(0.065 * rate)
+        assert len(trimmed) == 6 * rate + 2 * pad, (gain_db, len(trimmed) / rate)
+        assert np.array_equal(trimmed[pad:-pad], take[rate:-rate])
+    assert np.array_equal(wave, engine.trim_edge_silence(wave, rate, pad_ms=1100))
+    print("[PASS] Reference trim preserves soft speech at five input levels and ignores a peak")
 
 
 def test_limiter():
@@ -163,6 +183,13 @@ def test_stereo_and_signal():
 
 
 def test_quality_scoring():
+    source = np.sin(np.arange(24000) * 2 * np.pi * 220 / 24000).astype("float32") * 0.2
+    assert np.array_equal(source, simulate_input(source, 24000, 0, None))
+    quiet = simulate_input(source, 24000, -30, None)
+    assert abs(20 * np.log10(np.std(quiet) / np.std(source)) + 30) < 0.01
+    noisy = simulate_input(source, 24000, 0, 20)
+    assert np.array_equal(noisy, simulate_input(source, 24000, 0, 20))
+    assert abs(20 * np.log10(np.std(source) / np.std(noisy - source)) - 20) < 0.01
     assert word_edits("One, two!", "one TWO") == (0, 2)
     assert word_edits("one two", "one three two") == (1, 2)
     assert word_edits("one two", "other") == (2, 2)
@@ -267,6 +294,7 @@ if __name__ == "__main__":
     test_reference_bounds()
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()
+    test_soft_reference_edges()
     test_limiter()
     test_mp3_override()
     test_chunking_edge_cases()
