@@ -2,7 +2,7 @@
 
 A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
-[See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+[1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
 
 ## Features
 
@@ -28,7 +28,7 @@ Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https:/
 
 `install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
 
-The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.5 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
+The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.6 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
 
 To update just the engine packages in a configured checkout, quit VoiceShadows and run `uv pip install --python .runtime/venv/bin/python --index-url https://pypi.org/simple -r runtime/requirements.txt`. This keeps existing model weights. Only select trusted engine folders. Their Python interpreter runs with your account’s permissions.
 
@@ -60,6 +60,10 @@ To install the engine for a portable copy by hand:
 **Voice Editor** focuses the waveform after opening a voice. Press Space to play or pause, J or L to jump five seconds, or K to pause or resume. Tab to a timing field for precise edits. If the waveform fails, check the original file and choose Retry.
 
 **Create Speech** keeps Generate Speech and any blocking instructions visible below the editor. Use Sample asks before replacing a draft. Copy important draft text before replacing it or quitting.
+
+**Review a trim.** Drag the waveform edges or type times. Use ⌘Z and ⇧⌘Z to undo and redo trims while this voice is open. After a change, choose **Restore Trim** to return to the reviewed range or **Words Match** after listening. Changing the words also marks the current range as reviewed. Editing text remains independent of undoing a trim.
+
+**Protect edits.** Voice names and transcripts update immediately and save together in short bursts. Leaving the editor or quitting normally flushes changes. If the library cannot be saved, reconnect the drive or free space and choose **Retry Save**. Keep the app open until the warning clears. Unsaved work can be lost on a crash or forced quit. The Create Speech draft is still session-only.
 
 **Compare readings.** Generate the same script more than once, select one version in Clips and choose **Next Take** (⇧⌘]). The control appears when at least two matching takes are available in the current search. It cycles in library order even when sorted by duration. It starts playback from idle, keeps a paused take paused and transfers your relative position between recordings. Different pauses or phrasing may move a word. The highlighted take is the one you export.
 
@@ -142,4 +146,4 @@ Add `--whisper-dir` with the path to local Whisper base.en weights for separate 
 
 VoiceShadows is free and open source, released under the [MIT License](LICENSE).
 
-Third-party components keep their own licenses. The speech model weights, MLX Audio and the FFmpeg binary used by the local runtime are not covered by this license; check their licenses before redistributing them.
+See the [third-party component inventory](THIRD_PARTY.md). Third-party components keep their own licenses. The speech model weights, MLX Audio and the FFmpeg binary used by the local runtime are not covered by this license; check their licenses before redistributing them.

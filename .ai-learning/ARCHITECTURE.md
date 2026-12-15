@@ -24,3 +24,7 @@ See [docs/LEARNING.md](../docs/LEARNING.md) for the measurements behind each des
 - The clip inspector and commands use the same query-aware selection. The list reveals the selection after focus changes, including on return from the composer with duration sorting active. Playback position is tracked separately with Observation to keep cursor changes local.
 - A RenderJob snapshots the reference, draft and settings. WorkspaceStore runs the engine, drains newline-delimited events and the diagnostic tail independently, validates the completed WAV and publishes on the main actor. A cancellation request wins until publication. Saving the registry can fail after audio is ready, in which case the take can still be exported.
 - Open validates IDs, file names, timing and managed directories. The store retains entries whose audio is unavailable. Imports stage on the destination volume. Only the production store maintains stale temporary files.
+
+## 1.6 editor lifecycle
+
+The store keeps at most one text-save task. The first change starts a 350 ms clock. Immediate saves cancel it and serialize the latest full library atomically. Editor exit and normal termination flush outstanding work. A failed save remains actionable across transient banners. TrimHistory registers inverse selections with the window undo manager and checks the active ID. Never snapshot the whole voice for undo. Render retry intentionally snapshots the full reference to reject changed input.

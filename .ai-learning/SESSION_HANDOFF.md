@@ -1,4 +1,8 @@
-# VoiceShadows 1.5.0 build 7 · 2026-12-15
+# VoiceShadows 1.6.0 build 8 · 2026-12-15
+
+App revision fb60712. Start with [the report](../docs/1.6-REVIEW.md), [five jobs](REVIEW-1.6.md) and [learning log](../docs/LEARNING.md). Preserve the first-edit write deadline, failed-save warning, identity check on retry and range-only undo. The source release excludes user data. The previous signed archive is private under dist. No dependency or data migration. Next priorities are physical input with signal, VoiceOver, long typing sessions on a slow volume and render stall detection.
+
+## VoiceShadows 1.5.0 build 7 · 2026-12-15
 
 Start with [the product scorecard](../docs/PRODUCT-EXCELLENCE.md) and [learning log](../docs/LEARNING.md). App code at 983fc26, including asynchronous opt-in tracing. The workflow to protect is auditioning visible matching scripts without losing the playback position, selection or paused state. Next, test with a narrator and different speech cadences. The JSON representation is more compact. Keep the synchronous write cost under review.
 

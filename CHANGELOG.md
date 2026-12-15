@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 — 2026-12-15
+
+- Undo and redo trim edits in Voice Editor. Restore the range last checked against the transcript without replacing the words.
+- Reduce full-library writes while typing. Retry failed saves and warn before quitting with unsaved library edits.
+- Keep partial import failures visible. Avoid using a changed voice when retrying a failed render.
+- Recheck audio files and managed directories before file operations. Handle invalid analysis bounds and failed segment scans.
+- No engine update, library conversion or model download is needed for 1.5 users. See [the verification report](docs/1.6-REVIEW.md).
+
 ## 1.5.0 — 2026-12-15
 
 - Switch between visible takes of the same script in Clips with Next Take or ⇧⌘]. Keep the same relative playback position and pause state. Export or reuse the selected version.
