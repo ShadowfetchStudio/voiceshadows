@@ -1,0 +1,11 @@
+# Project profile
+
+VoiceShadows is a local voice studio for Apple silicon Macs running macOS 15 or later. It records or imports a voice reference, lets the user trim and transcribe it on device, and generates 48 kHz, 24-bit mono WAV files with Qwen3-TTS 1.7B Base on MLX.
+
+- Swift app: `Sources/VoiceShadows/`. SwiftPM executable built with Swift 6 tools. Tests are in `TestsSwift/` and use Swift Testing.
+- Python engine: `runtime/engine.py`, run by `.runtime/venv/bin/python`. The dependency pins are in `runtime/requirements.txt`. `runtime/setup.sh` downloads the model at a pinned revision.
+- Checks: `./scripts/check.sh [--model]` runs `swift test`, `tests/stress_test.py` and `swift build -c release`. With `--model`, it also runs `tests/model_smoke.py`.
+- Version: 1.2.0 (build 3) in `Resources/Info.plist`.
+- Private data lives in `VoiceData/`, `.runtime/` and `dist/`, all ignored by Git. Never commit or quote it.
+
+The main log is [docs/LEARNING.md](../docs/LEARNING.md). These files summarize it and point back to it.
