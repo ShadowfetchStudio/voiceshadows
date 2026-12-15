@@ -491,6 +491,18 @@ struct StudioBanner: View {
     @EnvironmentObject var session: StudioSession
 
     var body: some View {
+        if let failure = store.saveFailure {
+            HStack(spacing: 12) {
+                Label("Changes aren’t saved", systemImage: "exclamationmark.triangle")
+                    .fontWeight(.medium).help(failure)
+                Spacer()
+                Button("Retry Save") { store.flushPendingEdits() }
+                    .accessibilityHint("Restore drive access or free space, then retry saving the library")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(Color.orange.opacity(0.12))
+            Divider()
+        }
         if let message = store.errorBanner ?? store.statusBanner {
             let isError = store.errorBanner != nil
             HStack(spacing: 12) {

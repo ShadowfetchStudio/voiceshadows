@@ -41,6 +41,15 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         if let store, let recorder {
             StudioLifecycle.finishRecordingForTermination(recorder: recorder, store: store)
         }
+        if let store, !store.flushPendingEdits() {
+            let alert = NSAlert()
+            alert.messageText = "Library changes are still unsaved"
+            alert.informativeText = "Keep VoiceShadows open to restore drive access or free space and retry saving. Quitting now loses unsaved changes."
+            alert.addButton(withTitle: "Keep Open")
+            alert.addButton(withTitle: "Quit Without Saving")
+            alert.buttons[1].hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         return .terminateNow
     }
 }

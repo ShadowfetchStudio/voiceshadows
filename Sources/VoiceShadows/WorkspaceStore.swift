@@ -97,7 +97,10 @@ final class WorkspaceStore: ObservableObject {
     private var managesTemporaryFiles = false
     private var activeProcess: Process?
     private var cancellationRequested = false
-    private var lastRequest: (script: String, settings: SynthesisSettings)?
+    private var lastRequest: (script: String, settings: SynthesisSettings, voice: VoiceReference)?
+    private static let unsavedTake = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
+    private var pendingEdit: Task<Void, Never>?
+    @Published private(set) var saveFailure: String?
 
     convenience init() {
         let locations = StudioLocations.resolve()
@@ -166,6 +169,7 @@ final class WorkspaceStore: ObservableObject {
 
     /// Switches from a missing checkout to the per-user library. Never moves or copies files.
     func useStandardLibrary() async {
+        guard flushPendingEdits() else { return }
         defaults.set(true, forKey: StudioLocations.standardLibraryDefaultsKey)
         locations = StudioLocations.resolve(chosenRuntime: defaults.string(forKey: StudioLocations.runtimeDefaultsKey),
                                             preferStandard: true)
@@ -232,9 +236,16 @@ final class WorkspaceStore: ObservableObject {
         get { references.first(where: { $0.id == selectedReferenceId }) }
         set {
             guard var updated = newValue, let idx = references.firstIndex(where: { $0.id == updated.id }) else { return }
-            updated.trackTranscript(from: references[idx])
+            let previous = references[idx]
+            guard previous != updated else { return }
+            updated.trackTranscript(from: previous)
             references[idx] = updated
-            saveLibrary()
+            if updated.selection == previous.selection &&
+                (updated.name != previous.name || updated.transcript != previous.transcript) {
+                scheduleTextSave()
+            } else {
+                saveLibrary()
+            }
         }
     }
 
@@ -588,7 +599,7 @@ final class WorkspaceStore: ObservableObject {
         errorBanner = nil
         statusBanner = nil
         lastGenerationFailure = nil
-        lastRequest = (scriptText, settings)
+        lastRequest = (scriptText, settings, ref)
         cancellationRequested = false
         isGenerating = true
         generationStartedAt = Date()
@@ -726,7 +737,7 @@ final class WorkspaceStore: ObservableObject {
         generatedClips.insert(clip, at: 0)
         guard saveLibrary() else {
             generationMessage = "Library not saved"
-            errorBanner = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
+            errorBanner = Self.unsavedTake
             bannerAction = .showInFinder(job.output)
             return
         }
@@ -826,7 +837,11 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func retryLastGeneration() {
-        guard let lastRequest else { return }
+        guard let lastRequest, !isGenerating else { return }
+        guard selectedReference == lastRequest.voice else {
+            errorBanner = "The voice or its details changed. Review the current voice in Create Speech before generating again."
+            return
+        }
         generateSpeech(scriptText: lastRequest.script, settings: lastRequest.settings)
     }
 
@@ -934,9 +949,28 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    // One deadline per burst, even during uninterrupted typing. Save the latest
+    // state, never an old snapshot that could resurrect a removed voice.
+    private func scheduleTextSave() {
+        guard pendingEdit == nil else { return }
+        pendingEdit = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            self?.saveLibrary()
+        }
+    }
+
+    @discardableResult
+    func flushPendingEdits() -> Bool {
+        guard pendingEdit != nil || saveFailure != nil else { return true }
+        return saveLibrary()
+    }
+
     @discardableResult
     func saveLibrary() -> Bool {
         guard libraryReady else { return false }
+        pendingEdit?.cancel()
+        pendingEdit = nil
         let snap = LibrarySnapshot(
             references: references + unavailableReferences,
             generatedClips: generatedClips,
@@ -947,9 +981,21 @@ final class WorkspaceStore: ObservableObject {
         encoder.dateEncodingStrategy = .iso8601
         do {
             try encoder.encode(snap).write(to: libraryFileURL, options: .atomic)
+            if let failure = saveFailure {
+                if errorBanner == failure || generationMessage == "Library not saved" && errorBanner == Self.unsavedTake {
+                    errorBanner = nil
+                }
+                if generationMessage == "Library not saved" {
+                    generationMessage = "Done"
+                    generationProgress = 1
+                }
+                saveFailure = nil
+            }
             return true
         } catch {
-            errorBanner = "Could not save library. " + error.localizedDescription
+            let message = "Could not save library. " + error.localizedDescription
+            saveFailure = message
+            errorBanner = message
             return false
         }
     }

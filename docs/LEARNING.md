@@ -200,3 +200,9 @@ The [coverage matrix, images and measurements](1.4-REVIEW.md) accompany these re
 ## 1.5.0 · Keep diagnostics off the launch path
 
 A repeat first-launch test stalled before the window appeared. All 92 main-thread samples were in the optional trace writer opening its destination. Capture timestamps on the main actor and append on a serial utility queue. An ordered-file regression passed in 22 ms. With a deliberately blocked pipe, 94 samples put the open on the writer thread and the window responded to ⌘, and opened Settings. The test copy also waited for removable-drive access on its separate library task. A blocked or abruptly terminated trace can lose events. Never treat the existence of a timing file as a launch prerequisite. Test new installs with and without access to the library volume.
+
+## 1.6 · Bounded editor writes and safe retry
+
+In a release build, 30 immediate transcript edits with 2,000 synthetic clips (506,152-byte index) took 147.107 ms and changed the file during typing. One 350 ms deadline starting at the first edit reduced foreground mutation time to 0.075 ms on the same fixture. This excludes the final synchronous write. The regression checks the index stays unchanged during the burst and reopens the latest transcript after 750 ms. Save immediately for non-text changes, on editor exit and before quit. Dismissing a transient message cannot hide a failed save. A simulated blocked index was recovered with Retry Save. The short write window can lose pending text on a hard crash. Avoid unbounded debounce and detached stale snapshots.
+
+An interrupted render retried using the original script with an edited transcript. Two assertions caught the unintended launch. Snapshot the voice with the request and refuse replay after changes. The unchanged retry and all nine focused release tests passed. No synthesis dependency or Python input format changed.

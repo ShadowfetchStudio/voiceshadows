@@ -178,3 +178,17 @@ import Testing
     try fixture.checkNoClip()
     #expect(fixture.store.errorBanner?.contains("Unexpected final event") == true)
 }
+
+@MainActor @Test func retryRejectsChangedVoiceOrWords() async throws {
+    let fixture = try await GenerationFixture(worker: "exit 1")
+    defer { fixture.cleanUp() }
+    let store = fixture.store
+    fixture.start()
+    try await fixture.wait { !store.isGenerating }
+    try #require(store.bannerAction == .retryGeneration)
+    store.references[0].transcript += " changed"
+    store.retryLastGeneration()
+    #expect(!store.isGenerating)
+    #expect(store.errorBanner?.contains("changed") == true)
+    if store.isGenerating { try await fixture.wait { !store.isGenerating } }
+}

@@ -177,6 +177,7 @@ struct VoiceEditor: View {
             peaks = result ?? []
             waveformFailed = peaks.isEmpty
         }
+        .onDisappear { store.flushPendingEdits() }
         .onChange(of: waveformFailed) { _, failed in
             if failed { session.reportMeasurement(for: voice, problem: "Check the source file and retry in Voice Editor.") }
         }
