@@ -17,11 +17,16 @@ with tempfile.TemporaryDirectory(prefix="vs-model-") as tmp:
     transcript.write_text("The morning sunlight filled the room as I opened the window and listened to the birds singing outside.")
     script.write_text("This is a local audio test.")
     subprocess.run(["say", "-f", transcript, "-o", reference], check=True)
-    subprocess.run([
+    process = subprocess.run([
         sys.executable, root / "runtime/engine.py", "--reference", reference,
         "--transcript-file", transcript, "--script-file", script, "--output", output,
         "--speed", "1.15", "--seed", "124", "--clean-audio",
-    ], check=True, timeout=300)
+    ], stderr=subprocess.PIPE, text=True, timeout=300)
+    # Preserve diagnostics, including failures from the model loader.
+    sys.stderr.write(process.stderr)
+    process.check_returncode()
+    assert "you are using a model of type" not in process.stderr.lower(), "Mismatched tokenizer configuration"
+    assert "could not load tokenizer" not in process.stderr.lower()
     info = sf.info(output)
     assert (info.channels, info.samplerate, info.subtype) == (1, 48000, "PCM_24"), info
     samples, _ = sf.read(output)

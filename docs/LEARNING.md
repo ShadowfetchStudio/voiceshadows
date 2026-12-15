@@ -25,3 +25,9 @@ The model emitted a Transformers configuration warning while loading qwen3_tts. 
 | A fixed project path could select the wrong library. | Resolve the build location after the explicit root override. Keep builds in dist. | Test a fresh checkout on a second Mac. |
 
 Seven Swift tests, Python stress checks, release build and model test passed. The smoke test yielded 1.477 s of mono 48 kHz PCM24 audio. The Transformers warning persists. Live recording and subjective listening remain untested.
+
+## 1.2 development · loader
+
+A traceback showed MLX Audio calling Transformers AutoTokenizer for a Qwen3-TTS Base model. Transformers 5.27.1 had no matching config entry and fell back to an untyped class. The engine now verifies the checkpoint type and registers a tokenizer metadata config only if missing. MLX still loads the weights, and tokenizer_config.json still selects the text tokenizer. No logs are filtered and no downloaded files are edited.
+
+The new warning assertion failed before the change and passed afterward. The tokenizer vocabulary and test token IDs matched. With the same local bf16 checkpoint, fixed seed and synthetic input, the pre- and post-fix WAV files were byte-identical. The full model check passed. Recheck the native mapping on dependency updates and run the same test on the 8-bit checkpoint.

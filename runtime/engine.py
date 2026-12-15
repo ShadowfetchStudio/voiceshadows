@@ -346,6 +346,33 @@ def read_segment(path, start, end):
         return data.mean(axis=1, dtype=np.float32), rate
 
 
+def load_voice_model(model_path: Path):
+    """Let MLX load the model and Transformers resolve only its text tokenizer."""
+    from mlx_audio.tts.utils import load
+    from transformers import AutoConfig, PretrainedConfig
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+    metadata = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
+    if metadata.get("model_type") != "qwen3_tts" or metadata.get("tts_model_type") != "base":
+        raise ValueError("VoiceShadows requires a Qwen3-TTS Base checkpoint. Run runtime/setup.sh again.")
+
+    # MLX Audio calls AutoTokenizer.from_pretrained. Without this mapping,
+    # Transformers falls back to the untyped config before reading tokenizer_config.json.
+    # Keep a native mapping if a later Transformers version provides one.
+    if "qwen3_tts" not in CONFIG_MAPPING:
+        class Qwen3TTSConfig(PretrainedConfig):
+            model_type = "qwen3_tts"
+
+        AutoConfig.register(Qwen3TTSConfig.model_type, Qwen3TTSConfig)
+
+    model = load(model_path)
+    if model.tokenizer is None:
+        raise ValueError("The text tokenizer could not load. Check the local model and run runtime/setup.sh.")
+    if model.speech_tokenizer is None or not model.speech_tokenizer.has_encoder:
+        raise ValueError("The voice model is missing its reference encoder. Run runtime/setup.sh again.")
+    return model
+
+
 def synthesize(args) -> None:
     runtime_dir = args.runtime_dir.resolve()
     model_path = runtime_dir / "model"
@@ -376,7 +403,6 @@ def synthesize(args) -> None:
         import mlx.core as mx
         import numpy as np
         import soundfile as sf
-        from mlx_audio.tts.utils import load
         from scipy.signal import resample_poly
 
         if args.seed is not None:
@@ -398,9 +424,7 @@ def synthesize(args) -> None:
             source = resample_poly(source, MODEL_SAMPLE_RATE // common, source_rate // common).astype(np.float32)
         reference = mx.array(source)
 
-        model = load(model_path)
-        if model.speech_tokenizer is None or not model.speech_tokenizer.has_encoder:
-            raise ValueError("The voice model is missing its reference encoder. Run runtime/setup.sh again.")
+        model = load_voice_model(model_path)
 
         gen_kwargs = {
             "ref_audio": reference,
@@ -415,7 +439,6 @@ def synthesize(args) -> None:
             gen_kwargs["top_p"] = float(args.top_p)
         if args.repetition_penalty is not None:
             gen_kwargs["repetition_penalty"] = float(args.repetition_penalty)
-
 
         with tempfile.TemporaryDirectory(prefix=".voiceshadows-", dir=args.output.parent) as temporary:
             partial = Path(temporary) / "cloned.wav"
