@@ -83,3 +83,7 @@ Stricter synthetic tests exposed 25–144 missing frames after resampling at 16,
 ### Final meter review
 
 A clipped sample at the end of a trim shorter than a full 100 ms analysis block could go unreported. The regression failed on the earlier reader. The editor now includes partial blocks in peak measurement and still ranks only full blocks for the 18-second suggestion. Check Mic distinguishes the meter floor from a measured nonzero level and gives quieter or overloaded inputs a higher-contrast warning. The focused tests and the full check passed with 25 Swift tests. Verify a healthy live level on a second input and watch the badge while changing gain.
+
+### Mic result sizing
+
+The signed window exposed a layout failure even though the previous meter tests passed. A zero-width minimum-size proposal made the digital silence message 1,074 points tall and pushed the controls off screen. The advice now has a minimum wrapping width. A SwiftUI rendering test exercises no frames, silence, healthy input and clipping at minimum, narrow and normal widths. All four cases failed before the change and passed afterward. The full model check passed with 26 Swift tests. The installed app showed the four-second silence warning and both buttons in light and dark appearances without creating a take. Recheck localized guidance and larger system fonts when adding translations.

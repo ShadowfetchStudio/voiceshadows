@@ -130,17 +130,7 @@ struct RecordingView: View {
             } else if recorder.checking {
                 Text("Speak at your normal volume for four seconds. No audio is saved.")
             } else if let result = recorder.checkResult {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: result.needsAttention ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(result.needsAttention ? Color.orange : .green)
-                    Text(result.peakLabel).fontWeight(.semibold).monospacedDigit().fixedSize()
-                    Text(result.advice).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .font(.callout).padding(12)
-                .background((result.needsAttention ? Color.orange : Color.green).opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityElement(children: .combine)
+                MicCheckResult(result: result)
             }
         }
     }
@@ -154,5 +144,25 @@ struct RecordingView: View {
             player.stop()
             recorder.requestPermissionAndStart(to: store.makeNewRecordingURL())
         }
+    }
+}
+
+struct MicCheckResult: View {
+    let result: InputMeter
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: result.needsAttention ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(result.needsAttention ? Color.orange : .green)
+            Text(result.peakLabel).fontWeight(.semibold).monospacedDigit().fixedSize()
+            // Keep the minimum-size pass from wrapping to one character per line.
+            Text(result.advice)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.callout).padding(12)
+        .background((result.needsAttention ? Color.orange : Color.green).opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
     }
 }
