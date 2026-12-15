@@ -234,3 +234,9 @@ The compact synthetic preview showed room for a text label next to Use Sample. M
 ### 1.7 · Release review
 
 Both release service runs passed, with active p95 moving from 123.74 ms amid builds to 44.06 ms on the separate repeat. Keep simultaneous model work out of comparative timing runs. The verified 1.6 rollback archive stays outside Git. See [the report](1.7-REVIEW.md) for launch traces, service test method, scores and open hardware checks.
+
+### 1.8 · Capture, VoiceOver and soft speech
+
+The live four-second check returned a nonzero low level. A synthetic single click surrounded by silence fooled the peak-only check. Count 20 ms windows above −36 dBFS RMS and request another check for under 400 ms of activity, preserving clipping and level guidance. Eight targeted tests passed. This is a level heuristic, never a speech detector. The live AX tree showed an unknown meter role. Use a text representation and a single result announcement when checking ends, outside the audio callback.
+
+A generated three-second test signal lost both quiet edges before normalization, retaining 26,874 of 72,000 samples. An adaptive gate referenced to the 95th percentile of 20 ms peaks keeps all 72,000 and still removes surrounding padding. The focused limiter and synthetic edge checks passed. Measure real speech before broadening the threshold.

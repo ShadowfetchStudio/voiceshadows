@@ -394,6 +394,19 @@ def test_engine_finishes_cleanly_while_app_holds_lifeline():
     print("[PASS] Engine exits 0 after finishing while the app holds its lifeline")
 
 
+def test_soft_output_edges():
+    rate = 24000
+    wave = np.sin(2 * np.pi * 220 * np.arange(rate * 3) / rate).astype(np.float32)
+    wave *= 0.002
+    wave[rate:2 * rate] *= 25
+    output = engine.master_output_chunk(wave, rate)
+    assert len(output) == len(wave), len(output)
+    assert np.max(np.abs(output[-rate // 2:])) > 0.001
+    padded = np.pad(wave, rate)
+    assert 3 * rate <= len(engine.master_output_chunk(padded, rate)) < 3.2 * rate
+    print("[PASS] Soft generated onsets and endings with and without padding")
+
+
 if __name__ == "__main__":
     test_engine_finishes_cleanly_while_app_holds_lifeline()
     test_engine_exits_when_app_disappears()
@@ -407,6 +420,7 @@ if __name__ == "__main__":
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()
     test_soft_reference_edges()
+    test_soft_output_edges()
     test_quiet_reference_leveling()
     test_limiter()
     test_mp3_override()

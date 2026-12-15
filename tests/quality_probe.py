@@ -7,6 +7,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 import soundfile as sf
@@ -96,6 +97,7 @@ def main():
         return vector / norm
 
     results = {mode: [] for mode in args.modes}
+    durations = {mode: [] for mode in args.modes}
     references = {mode: [] for mode in args.modes}
     with tempfile.TemporaryDirectory(prefix="vs-probe-") as tmp:
         reference = Path(tmp) / "reference.aiff"
@@ -114,12 +116,14 @@ def main():
                     references[mode].append(word_edits(PASSAGE, decoded))
                 for i, prompt in enumerate(PROMPTS):
                     mx.random.seed(124 + 11 * i)
+                    started = time.monotonic()
                     pieces = model.generate(
                         text=prompt, ref_audio=mx.array(cleaned), ref_text=PASSAGE, lang_code="english",
                         max_tokens=engine.TOKEN_LIMIT, verbose=False, temperature=0.55, top_p=0.90,
                         repetition_penalty=1.7 if mode == "higher-penalty" else 1.5,
                     )
                     wave = engine.render_chunk(pieces, i + 1, 1.0)
+                    durations[mode].append((len(wave) / engine.EXPORT_SAMPLE_RATE, time.monotonic() - started))
                     sf.write(output, wave, engine.EXPORT_SAMPLE_RATE, subtype="PCM_24")
                     pcm, output_rate = sf.read(output, dtype="float32")
                     similarity = float(speaker @ embedding(engine.resample_audio(pcm, output_rate, engine.MODEL_SAMPLE_RATE)))
@@ -140,7 +144,10 @@ def main():
 
     for mode, scores in results.items():
         similarity, peak, errors, timed_errors, words, disagreements = zip(*scores)
-        report = dict(mode=mode, input_gain_db=args.input_gain_db, noise_snr_db=args.noise_snr_db,
+        seconds, elapsed = zip(*durations[mode])
+        report = dict(mode=mode, audio_seconds=round(sum(seconds), 3),
+                      render_seconds=round(sum(elapsed), 3), real_time_factor=round(sum(elapsed) / sum(seconds), 3),
+                      input_gain_db=args.input_gain_db, noise_snr_db=args.noise_snr_db,
                       renders=len(scores), mean_speaker_cosine=round(statistics.mean(similarity), 6),
                       max_peak=round(max(peak), 6))
         if recognizer:

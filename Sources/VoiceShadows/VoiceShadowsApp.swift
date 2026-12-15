@@ -242,6 +242,11 @@ struct ContentView: View {
             return .handled
         }
         .sheet(isPresented: $session.showEngineSetup) { EngineSetupView(presentedAsSheet: true) }
+        .onChange(of: recorder.checking) { wasChecking, checking in
+            guard wasChecking, !checking, let result = recorder.checkResult else { return }
+            let summary = recorder.permissionError ?? result.spokenSummary
+            AccessibilityNotification.Announcement(summary).post()
+        }
         .onChange(of: player.failure) {
             if let message = player.failure { store.errorBanner = message; player.failure = nil }
         }

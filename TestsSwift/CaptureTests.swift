@@ -143,3 +143,31 @@ func stereoMicrophoneRetainsAudioWithQuietOrOppositeLeftChannel(scale: Double) t
     #expect(!normal.needsAttention)
     #expect(normal.peakLabel.contains("-10"))
 }
+
+@Test func singleTapDoesNotPassFourSecondMicCheck() throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    for sustained in [false, true] {
+        let capture = try InputCapture(format: format, destination: nil)
+        let block = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
+        block.frameLength = block.frameCapacity
+        let samples = block.floatChannelData![0]
+        for index in 0..<40 {
+            samples.update(repeating: 0, count: 4800)
+            if sustained && (5..<16).contains(index) {
+                for i in 0..<4800 { samples[i] = 0.2 * sin(Float(i) * 0.07) }
+            } else if index == 1 { samples[20] = 0.25 }
+            capture.consume(block)
+        }
+        let meter = capture.finish()
+        #expect(meter.needsAttention == !sustained)
+        if !sustained { #expect(meter.advice.contains("brief")) }
+    }
+}
+
+@Test func microphoneAnnouncementAvoidsPhantomPeaks() {
+    #expect(InputMeter(frames: 192000).spokenSummary.contains("digital silence"))
+    #expect(!InputMeter(frames: 192000).spokenSummary.contains("Peak"))
+    let clipped = InputMeter(frames: 192000, peakDb: 0, hasSignal: true)
+    #expect(clipped.spokenSummary.contains("Clipping"))
+    #expect(clipped.spokenSummary.contains("Peak"))
+}

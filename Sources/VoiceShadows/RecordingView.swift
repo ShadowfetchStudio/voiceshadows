@@ -264,9 +264,11 @@ struct LevelMeter: View {
                 .foregroundStyle(clipped ? Color.red : .secondary)
                 .frame(minWidth: 96, alignment: .trailing)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Input level")
-        .accessibilityValue(Self.accessibilityValue(rmsDb: rmsDb, takePeakDb: takePeakDb, clipped: clipped))
+        .accessibilityRepresentation {
+            Text(Self.accessibilityValue(rmsDb: rmsDb, takePeakDb: takePeakDb, clipped: clipped))
+                .accessibilityLabel("Input level")
+                .accessibilityValue(Self.accessibilityValue(rmsDb: rmsDb, takePeakDb: takePeakDb, clipped: clipped))
+        }
     }
 
     private var peakText: String {

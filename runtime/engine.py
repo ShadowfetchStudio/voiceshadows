@@ -245,8 +245,12 @@ def master_output_chunk(samples, sample_rate: int):
     samples = samples - np.mean(samples, dtype=np.float64).astype(np.float32)
     if np.max(np.abs(samples)) < 1e-4:
         raise ValueError("The voice engine produced silence. Check the transcript and reference.")
-    # Trim excessive leading/trailing dead silence from generated chunk (> 80ms)
-    thresh = 10.0 ** (-44.0 / 20.0)
+    # Preserve soft onsets and endings before leveling. A single loud click
+    # should not set the gate for the whole sentence. Keep 60 ms of context.
+    window = max(1, sample_rate // 50)
+    peaks = np.maximum.reduceat(np.abs(samples), np.arange(0, len(samples), window))
+    typical = float(np.percentile(peaks, 95))
+    thresh = min(10.0 ** (-44 / 20), max(0.0001, typical * 10.0 ** (-36 / 20)))
     nz = np.where(np.abs(samples) > thresh)[0]
     if nz.size > 0:
         pad = int(sample_rate * 0.06)

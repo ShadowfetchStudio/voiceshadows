@@ -9,11 +9,18 @@ struct InputMeter: Sendable {
     var recentPeakDb: Float = -96
     var error: String?
     var hasSignal = false
+    // nil for synthetic previews that only specify a peak.
+    var activeWindows: Int?
+    var briefSignal: Bool { activeWindows.map { $0 < 20 } ?? false }
     var digitalSilence: Bool { frames > 0 && !hasSignal }
 
-    var needsAttention: Bool { error != nil || !hasSignal || peakDb < -24 || peakDb > -3 }
+    var needsAttention: Bool { error != nil || !hasSignal || briefSignal || peakDb < -24 || peakDb > -3 }
     var peakLabel: String {
         peakDb <= -96 ? "Peak ≤ −96 dBFS" : String(format: "Peak %.1f dBFS", peakDb)
+    }
+    var spokenSummary: String {
+        guard frames > 0, !digitalSilence, error == nil else { return "Mic check. " + advice }
+        return "Mic check. " + peakLabel + ". " + advice
     }
     var seconds: Double { Double(frames) / InputCapture.rate }
     var clipped: Bool { peakDb >= 20 * log10(Float(0.99)) }
@@ -25,6 +32,7 @@ struct InputMeter: Sendable {
         if clipped { return "Clipping detected. Reduce the input level and check again." }
         if peakDb > -3 { return "Little headroom. Lower the input level slightly." }
         if peakDb < -24 { return "Low input level. Speak closer to the microphone or raise the input gain." }
+        if briefSignal { return "Only a brief signal. Speak for a few seconds and check again." }
         return "Signal detected with room for louder words."
     }
 }
@@ -37,7 +45,9 @@ final class InputCapture: @unchecked Sendable {
     private let converter: AVAudioConverter
     private var converted: AVAudioPCMBuffer?
     private var file: AVAudioFile?
-    private var reading = InputMeter()
+    private var reading = InputMeter(activeWindows: 0)
+    private var windowFrames = 0
+    private var windowEnergy: Float = 0
     private var finished = false
     private var channelChosen = false
     private var inputFrames: Int64 = 0
@@ -131,7 +141,16 @@ final class InputCapture: @unchecked Sendable {
         var sum: Float = 0
         var peak: Float = 0
         for i in 0..<count {
-            sum += samples[i] * samples[i]
+            let energy = samples[i] * samples[i]
+            sum += energy
+            // Measure sustained activity independently of tap size and peak hold.
+            windowEnergy += energy
+            windowFrames += 1
+            if windowFrames == 960 { // 20 ms at 48 kHz
+                if windowEnergy >= 960 * 0.00025118864 { reading.activeWindows? += 1 } // −36 dBFS RMS
+                windowEnergy = 0
+                windowFrames = 0
+            }
             peak = max(peak, abs(samples[i]))
         }
         guard sum.isFinite else {
