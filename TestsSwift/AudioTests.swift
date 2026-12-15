@@ -79,7 +79,10 @@ func stereoImportAndPreviewRespectTheSelectedSound(rightScale: Double) throws {
     let rate = 24000
     let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)!
     do {
-        let file = try AVAudioFile(forWriting: source, settings: format.settings)
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let file = try AVAudioFile(forWriting: source, settings: settings)
+        #expect(file.fileFormat.isInterleaved)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(5 * rate))!
         buffer.frameLength = buffer.frameCapacity
         let data = try #require(buffer.floatChannelData)

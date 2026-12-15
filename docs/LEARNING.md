@@ -131,3 +131,7 @@ The two synthetic voices kept consistent start and end points at 0, −12, −24
 | −12 dB with 20 dB signal-to-noise ratio, raw | 2/80 | 0/98 | 0/98 | 0.952173 |
 
 The improvement on the quiet case concerns transcript alignment and intelligibility. The cosine estimate did not rise. Simulated hiss and 60 Hz hum reduced the speaker score even with perfect word recognition. Studio Clean cannot isolate voices from a noisy room. Test quiet recordings and very different speaking styles with listeners before generalizing these results.
+
+### Audio fixture diagnostics
+
+A warnings-as-errors compile passed but the Swift test log contained four Core Audio messages about unsupported non-interleaved audio files. The new stereo fixture reused an in-memory format for its CAF file. Its writer now requests interleaved storage and asserts the on-disk format. The four channel cases passed, and the 28-test Swift run, Python stress suite and release build completed without the format diagnostic. Continue checking runtime messages separately from compiler diagnostics.
