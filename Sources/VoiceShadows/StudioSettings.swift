@@ -19,6 +19,7 @@ struct StudioSettings: View {
 private struct GeneralSettings: View {
     @EnvironmentObject var store: WorkspaceStore
     @Binding var appearance: StudioAppearance
+    @AppStorage("readingFace") private var face = ReadingFace.system
     @AppStorage("readingSize") private var readingSize = 26.0
 
     var body: some View {
@@ -28,16 +29,20 @@ private struct GeneralSettings: View {
                     ForEach(StudioAppearance.allCases, id: \.self) { Text($0.rawValue) }
                 }
                 .pickerStyle(.segmented)
+                Picker("Reading typeface", selection: $face) {
+                    ForEach(ReadingFace.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
                 LabeledContent("Reading size") {
                     Stepper(value: $readingSize, in: 18...40, step: 2) {
                         Text("\(Int(readingSize)) pt").monospacedDigit()
                     }
                 }
             } footer: {
-                Text("System follows your Mac’s Light or Dark setting.")
+                Text("The System appearance follows your Mac. Reading choices apply to the Record page.")
             }
             Section {
-                LabeledContent("Library") {
+                LabeledContent("Location") {
                     Text(store.dataRoot.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
                 }
                 Button("Show Library in Finder") { NSWorkspace.shared.open(store.dataRoot) }
@@ -88,6 +93,7 @@ struct EngineSetupView: View {
     @EnvironmentObject var store: WorkspaceStore
     @Environment(\.dismiss) private var dismiss
     let presentedAsSheet: Bool
+    @State private var showSetup = false
     @State private var copied = false
     @State private var checking = false
 
@@ -126,55 +132,65 @@ struct EngineSetupView: View {
             } header: {
                 Text("Voice Engine")
             }
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("VoiceShadows generates speech on this Mac with Qwen3-TTS 1.7B Base and MLX. Setup is a one-time download of a Python environment and the model weights, about 5 GB, into the engine folder above.")
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("You need an Apple silicon Mac, an internet connection for the download, and uv from astral.sh.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                LabeledContent("1. Install uv") {
-                    Link("docs.astral.sh/uv", destination: URL(string: "https://docs.astral.sh/uv/")!)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("2. Run this command in Terminal")
-                    Text(store.locations.setupCommand)
-                        .font(.callout.monospaced()).textSelection(.enabled)
-                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                        .accessibilityLabel("Setup command")
-                    HStack {
-                        Button(copied ? "Copied" : "Copy Command", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(store.locations.setupCommand, forType: .string)
-                            copied = true
-                        }
-                        Button("Open Terminal") {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
-                        }
+            if store.engineReady {
+                Section {
+                    DisclosureGroup("Setup instructions", isExpanded: $showSetup) {
+                        setupSteps
                     }
+                } footer: {
+                    Text("Generation works offline. Only choose an engine folder you set up and trust.")
                 }
-                LabeledContent("3. When it finishes") {
-                    Text("Click Check Again.")
-                }
-            } header: {
-                Text("Set Up")
-            } footer: {
-                Text("Add 8bit after the script name on Macs with less than 16 GB of memory to use smaller weights. Setup chooses automatically if you leave it out. Don’t move the engine folder afterward; run setup again in the new place instead.")
+            } else {
+                Section("Set Up") { setupSteps }
             }
         }
         .formStyle(.grouped)
         .toolbar {
             if presentedAsSheet {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
             }
         }
         .frame(minWidth: presentedAsSheet ? 560 : nil, minHeight: presentedAsSheet ? 560 : nil)
         .task { await store.refreshEngineStatus() }
+        .onChange(of: store.locations.setupCommand) { copied = false }
         .onChange(of: store.engineReady) { _, ready in
             if ready && presentedAsSheet { store.statusBanner = "The voice engine is ready." }
         }
+    }
+
+    @ViewBuilder private var setupSteps: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("VoiceShadows generates speech on this Mac with Qwen3-TTS 1.7B Base and MLX. Setup is a one-time download of a Python environment and the model weights, about 5 GB, into the engine folder above.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("You need an Apple silicon Mac, an internet connection for the download, and uv from astral.sh.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        LabeledContent("1. Install uv") {
+            Link("docs.astral.sh/uv", destination: URL(string: "https://docs.astral.sh/uv/")!)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("2. Run this command in Terminal")
+            Text(store.locations.setupCommand)
+                .font(.callout.monospaced()).textSelection(.enabled)
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("Setup command")
+            HStack {
+                Button(copied ? "Copied" : "Copy Command", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(store.locations.setupCommand, forType: .string)
+                }
+                Button("Open Terminal") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
+                }
+            }
+        }
+        LabeledContent("3. When it finishes") {
+            Text("Click Check Again.")
+        }
+        Text("Setup chooses the model for your Mac. Add 8bit after the script name to request smaller weights. Run setup again if you move the engine folder.")
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

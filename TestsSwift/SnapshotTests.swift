@@ -67,6 +67,18 @@ import Testing
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
     }
     try #require(rep.representation(using: .png, properties: [:])).write(to: url)
+    // Cache the real content region separately for documentation. AppKit's sidebar
+    // selection masks become solid black in offscreen caches. Never capture a desktop.
+    if size == CGSize(width: 1160, height: 760), url.lastPathComponent.hasPrefix("Clips-") ||
+        url.lastPathComponent.hasPrefix("Record-") {
+        let detail = CGRect(x: 241, y: 0, width: 919, height: 760)
+        let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: detail))
+        appearance.performAsCurrentDrawingAppearance {
+            hosting.cacheDisplay(in: detail, to: bitmap)
+        }
+        let target = url.deletingLastPathComponent().appendingPathComponent("Detail-" + url.lastPathComponent)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: target)
+    }
     window.orderOut(nil)
     window.close()
     return rep
@@ -113,7 +125,7 @@ private func writeTone(_ url: URL, seconds: Double) throws {
                       scriptText: index == 0 ? CalibrationScript.testComparisonScript : "Take \(index + 1): welcome to the studio.",
                       audioFilename: "clone-\(index).wav", duration: [12.4, 3.1, 2.7][index],
                       presetLabel: SynthesisPreset.allCases[index].rawValue,
-                      createdAt: Date().addingTimeInterval(Double(-index) * 3600), settings: settings)
+                      createdAt: Date(timeIntervalSince1970: 1797339600 - Double(index) * 3600), settings: settings)
     }
     for clip in clips { try writeTone(store.audioURL(for: clip), seconds: 1) }
     store.references = [voice]
@@ -128,17 +140,25 @@ private func writeTone(_ url: URL, seconds: Double) throws {
     session.script = "Thanks for listening. This narration was generated on this Mac from a short reference recording."
     session.selectedClipID = clips[0].id
 
-    let size = CGSize(width: 1160, height: 760)
+    let compact = ProcessInfo.processInfo.environment["VOICESHADOWS_COMPACT"] == "1"
+    let size = compact ? CGSize(width: 820, height: 560) : CGSize(width: 1160, height: 760)
+    if compact {
+        store.references[0].name = String(repeating: "Long voice name ", count: 8)
+        store.generatedClips[0].referenceName = store.references[0].name
+        defaults.set(40, forKey: "readingSize")
+    }
     for dark in [false, true] {
         let mode = dark ? "dark" : "light"
         for tab in StudioTab.allCases {
             session.tab = tab
             session.showClipInspector = tab == .clips
-            let view = ContentView()
+            let view = ContentView().defaultAppStorage(defaults)
                 .environmentObject(store).environmentObject(recorder).environmentObject(player).environmentObject(session)
             let rep = try await render(view, size: size, dark: dark,
                                  to: folder.appendingPathComponent("\(tab.rawValue.replacingOccurrences(of: " ", with: "-"))-\(mode).png"))
             #expect(rep.pixelsWide >= Int(size.width))
+            #expect(rep.size.height == size.height, "\(tab.rawValue) forced the window taller than requested")
+            #expect(rep.size.width == size.width, "\(tab.rawValue) forced the window wider than requested")
         }
         let setup = EngineSetupView(presentedAsSheet: true).environmentObject(store)
         _ = try await render(setup, size: CGSize(width: 600, height: 640), dark: dark,

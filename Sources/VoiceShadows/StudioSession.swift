@@ -23,6 +23,18 @@ final class StudioSession: ObservableObject {
     /// Incremented by Edit > Find to move focus to the toolbar search field.
     @Published var searchRequests = 0
 
+    // Scope a failed measurement to the precise segment that produced it.
+    @Published private var referenceProblem: (id: UUID, range: VoiceReference.Selection, message: String)?
+
+    func reportMeasurement(for voice: VoiceReference, problem: String?) {
+        referenceProblem = problem.map { (voice.id, voice.selection, $0) }
+    }
+
+    func measuredIssue(for voice: VoiceReference) -> String? {
+        guard let referenceProblem, referenceProblem.id == voice.id, referenceProblem.range == voice.selection else { return nil }
+        return referenceProblem.message
+    }
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -65,7 +77,7 @@ final class StudioSession: ObservableObject {
 
     func generationIssue(store: WorkspaceStore) -> String? {
         guard let voice = store.selectedReference else { return "Record or import a voice first." }
-        return voice.guidance ?? settings.issue(for: script) ?? (store.engineReady ? nil : store.engineStatusMessage)
+        return measuredIssue(for: voice) ?? voice.guidance ?? settings.issue(for: script) ?? (store.engineReady ? nil : store.engineStatusMessage)
     }
 
     func generate(store: WorkspaceStore) {
@@ -74,16 +86,20 @@ final class StudioSession: ObservableObject {
             showEngineSetup = true
             return
         }
+        if let voice = store.selectedReference, let problem = measuredIssue(for: voice) {
+            store.errorBanner = problem
+            return
+        }
         store.generateSpeech(scriptText: script, settings: settings)
     }
 
     func selectedClip(in store: WorkspaceStore) -> GeneratedClip? {
         guard let selectedClipID else { return nil }
-        return store.generatedClips.first { $0.id == selectedClipID }
+        return store.generatedClips.first { $0.id == selectedClipID && $0.matches(query) }
     }
 
     func canExport(store: WorkspaceStore) -> Bool {
-        guard let clip = selectedClip(in: store) else { return false }
+        guard tab == .clips, let clip = selectedClip(in: store) else { return false }
         return !store.unavailableClipIDs.contains(clip.id)
     }
 
@@ -92,11 +108,21 @@ final class StudioSession: ObservableObject {
         store.exportClip(clip)
     }
 
+    var hasPlaybackPage: Bool { tab == .inspect || tab == .clips }
+
+    func canPlay(store: WorkspaceStore) -> Bool {
+        switch tab {
+        case .clips: canExport(store: store)
+        case .inspect: store.selectedReference?.isDurationValid == true
+        default: false
+        }
+    }
+
     /// Space: play or pause what the current page is about.
     func playPause(store: WorkspaceStore, player: AudioPlayer) -> Bool {
         switch tab {
-        case .clips, .clone:
-            guard let clip = selectedClip(in: store) ?? (tab == .clone ? store.generatedClips.first : nil),
+        case .clips:
+            guard let clip = selectedClip(in: store),
                   !store.unavailableClipIDs.contains(clip.id) else { return false }
             let url = store.audioURL(for: clip)
             if player.playingURL == url, player.pauseOrResume() { return true }
@@ -108,7 +134,7 @@ final class StudioSession: ObservableObject {
             if player.playingURL == url, player.pauseOrResume() { return true }
             player.togglePlay(url: url, start: voice.trimStart, end: voice.segmentEnd)
             return true
-        case .record:
+        case .record, .clone:
             return false
         }
     }

@@ -4,6 +4,7 @@ struct SpeechView: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var session: StudioSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var scriptFocused: Bool
     @State private var advanced = false
     @State private var replace = false
 
@@ -24,8 +25,11 @@ struct SpeechView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack {
-                            Label(store.selectedReference?.name ?? "No voice selected", systemImage: "waveform.circle")
-                                .font(.title2.bold()).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Voice").font(.callout).foregroundStyle(.secondary)
+                                Text(store.selectedReference.map { $0.name.isEmpty ? "Untitled" : $0.name } ?? "Choose a voice")
+                                    .font(.title2.weight(.semibold)).lineLimit(1).help(store.selectedReference?.name ?? "Choose a voice in the sidebar")
+                            }
                             Spacer()
                             Button(store.selectedReference == nil ? "Record a Voice" : "Edit Voice") {
                                 session.tab = store.selectedReference == nil ? .record : .inspect
@@ -33,19 +37,20 @@ struct SpeechView: View {
                         }
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Text("Script").font(.headline)
+                                Text("Script").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                                 Spacer()
                                 Button("Use Sample") {
-                                    if session.script.isEmpty { session.script = CalibrationScript.testComparisonScript }
+                                    if session.script.isEmpty { insertSample() }
                                     else { replace = true }
-                                }.buttonStyle(.borderless)
+                                }.controlSize(.regular)
                             }
-                            TextEditor(text: $session.script).font(.title3).scrollContentBackground(.hidden)
-                                .frame(minHeight: advanced ? 124 : 170).accessibilityLabel("Script to speak")
+                            TextEditor(text: $session.script).font(.system(size: 17)).lineSpacing(5)
+                                .focused($scriptFocused).scrollContentBackground(.hidden)
+                                .frame(minHeight: advanced ? 140 : 200).accessibilityLabel("Script to speak")
                                 .overlay(alignment: .topLeading) {
                                     if session.script.isEmpty {
-                                        Text("Type or paste what the voice should say…").font(.title3)
-                                            .foregroundStyle(.tertiary).padding(.leading, 5).allowsHitTesting(false)
+                                        Text("Type or paste your script…").font(.system(size: 17))
+                                            .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
                                             .accessibilityHidden(true)
                                     }
                                 }
@@ -60,14 +65,15 @@ struct SpeechView: View {
                         }.panel()
                         VStack(alignment: .leading, spacing: 16) {
                             HStack {
-                                Label("Delivery", systemImage: "slider.horizontal.3").font(.headline)
+                                Text("Delivery").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                                 Spacer()
-                                Button("Reset") { session.settings = SynthesisSettings() }.buttonStyle(.borderless)
+                                Button("Reset", systemImage: "arrow.counterclockwise") { session.settings = SynthesisSettings() }
                                     .help("Return every delivery control to its default")
                             }
-                            Picker("Preset", selection: Binding(get: { session.settings.preset }, set: { session.settings.apply($0) })) {
-                                ForEach(SynthesisPreset.allCases) { Text($0.rawValue).tag($0) }
-                            }.labelsHidden().pickerStyle(.segmented)
+                            ViewThatFits(in: .horizontal) {
+                                presets.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(maxWidth: .infinity)
+                                presets.pickerStyle(.menu)
+                            }
                             HStack(spacing: 24) {
                                 control("Speed", $session.settings.speed, 0.85...1.15, "×")
                                 control("Temperature", $session.settings.temperature, 0.35...0.95)
@@ -100,13 +106,16 @@ struct SpeechView: View {
                                     else { withAnimation(.smooth) { proxy.scrollTo("advancedEnd", anchor: .bottom) } }
                                 }
                         }
-                    }.padding(24).frame(maxWidth: 1000)
+                    }.padding(24).frame(maxWidth: 900).frame(maxWidth: .infinity)
                 }
             }
             if !store.isGenerating {
                 Divider()
                 HStack {
-                    Text(footer).foregroundStyle(.secondary)
+                    Text(footer)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(issue == nil ? Color.secondary : .primary)
                     if case .needsSetup = store.engineState {
                         Button("Set Up Engine…") { session.showEngineSetup = true }
                     }
@@ -114,14 +123,25 @@ struct SpeechView: View {
                     Button("Generate Speech", systemImage: "waveform") { session.generate(store: store) }
                         .primaryControl().controlSize(.large).disabled(issue != nil)
                         .help("Generate speech with the selected voice (⌘↩)")
-                }.padding(16)
+                }.padding(.horizontal, 24).padding(.vertical, 14).frame(maxWidth: 900)
             }
         }
         .alert("Replace the current script?", isPresented: $replace) {
-            Button("Replace", role: .destructive) { session.script = CalibrationScript.testComparisonScript }
+            Button("Replace", role: .destructive) { insertSample() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your current script will be replaced by the sample. You can undo with ⌘Z in the script.")
+            Text("The sample will replace your draft. Copy any text you want to keep first.")
+        }
+    }
+
+    private func insertSample() {
+        session.script = CalibrationScript.testComparisonScript
+        scriptFocused = true
+    }
+
+    private var presets: some View {
+        Picker("Preset", selection: Binding(get: { session.settings.preset }, set: { session.settings.apply($0) })) {
+            ForEach(SynthesisPreset.allCases) { Text($0.rawValue).tag($0) }
         }
     }
 
@@ -164,6 +184,7 @@ struct SpeechView: View {
 }
 
 struct ClipsView: View {
+    let searchFocused: Bool
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var player: AudioPlayer
     @EnvironmentObject var session: StudioSession
@@ -173,6 +194,7 @@ struct ClipsView: View {
         var id: UUID { clip.id }
     }
     @State private var reuse: Reuse?
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         let results = store.generatedClips.filter { $0.matches(session.query) }
@@ -180,8 +202,8 @@ struct ClipsView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(results.count == store.generatedClips.count
-                     ? "\(store.generatedClips.count) clips"
-                     : "\(results.count) of \(store.generatedClips.count) clips")
+                     ? (results.count == 1 ? "1 clip" : "\(results.count) clips")
+                     : "\(results.count) of \(store.generatedClips.count)")
                     .foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
                 Picker("Sort", selection: $session.clipsByLength) {
@@ -200,18 +222,40 @@ struct ClipsView: View {
                     else { Button("Clear Search") { session.query = "" } }
                 }
             } else {
-                List(selection: $session.selectedClipID) {
-                    ForEach(sorted) { clip in
-                        row(clip).tag(clip.id)
-                            .contextMenu { menu(for: clip) }
+                ScrollViewReader { proxy in
+                    List(selection: $session.selectedClipID) {
+                        ForEach(sorted) { clip in
+                            row(clip).tag(clip.id)
+                                .contextMenu { menu(for: clip) }
+                        }
+                    }
+                    .listStyle(.inset)
+                    .focused($listFocused)
+                    .onAppear {
+                        if !searchFocused { listFocused = true }
+                        if let id = session.selectedClip(in: store)?.id { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: session.selectedClipID) {
+                        if let url = player.playingURL, session.selectedClip(in: store).map({ store.audioURL(for: $0) }) != url {
+                            player.stop()
+                        }
                     }
                 }
-                .listStyle(.inset)
-                .alternatingRowBackgrounds()
+            }
+        }
+        .onChange(of: searchFocused) { _, searching in
+            if !searching && !results.isEmpty { listFocused = true }
+        }
+        .onChange(of: session.query) {
+            if session.selectedClip(in: store) == nil {
+                session.selectedClipID = nil
+                player.stop()
             }
         }
         .inspector(isPresented: $session.showClipInspector) {
-            ClipInspector(clip: session.selectedClip(in: store))
+            ClipInspector(clip: session.selectedClip(in: store)) { clip in
+                reuse = Reuse(clip: clip, includeSettings: true)
+            } reuseScript: { clip in reuseScript(clip) }
                 .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
         }
         .confirmationDialog(
@@ -267,7 +311,7 @@ struct ClipsView: View {
     @ViewBuilder private func menu(for clip: GeneratedClip) -> some View {
         let url = store.audioURL(for: clip)
         let missing = store.unavailableClipIDs.contains(clip.id)
-        Button(player.playingURL == url ? "Stop" : "Play") { player.togglePlay(url: url) }.disabled(missing)
+        Button(player.playingURL == url ? (player.isPlaying ? "Pause" : "Resume") : "Play") { toggle(clip) }.disabled(missing)
         Button("Export…") { store.exportClip(clip) }.disabled(missing)
         Divider()
         if clip.settings != nil {
@@ -284,45 +328,56 @@ struct ClipsView: View {
         Button(missing ? "Remove Entry…" : "Move to Trash…", role: .destructive) { session.clipRemoval = clip }
     }
 
+    private func toggle(_ clip: GeneratedClip) {
+        session.selectedClipID = clip.id
+        listFocused = true
+        _ = session.playPause(store: store, player: player)
+    }
+
     private func row(_ clip: GeneratedClip) -> some View {
         let url = store.audioURL(for: clip)
         let missing = store.unavailableClipIDs.contains(clip.id)
-        let playing = player.playingURL == url
-        return HStack(alignment: .top, spacing: 16) {
-            Button(playing ? "Stop" : "Play", systemImage: playing ? "stop.circle.fill" : "play.circle.fill") {
-                session.selectedClipID = clip.id
-                player.togglePlay(url: url)
-            }
-            .labelStyle(.iconOnly).font(.largeTitle).buttonStyle(.borderless).disabled(missing)
-            .help(playing ? "Stop (Space)" : "Play (Space)")
-            .accessibilityLabel(playing ? "Stop \(clip.referenceName)" : "Play \(clip.referenceName)")
-            VStack(alignment: .leading, spacing: 4) {
-                Text(clip.referenceName).font(.headline)
+        let active = player.playingURL == url
+        let playing = active && player.isPlaying
+        let action = playing ? "Pause" : active ? "Resume" : "Play"
+        return HStack(alignment: .top, spacing: 12) {
+            Button(action, systemImage: playing ? "pause.circle.fill" : "play.circle") { toggle(clip) }
+                .labelStyle(.iconOnly).font(.title).buttonStyle(.plain).disabled(missing)
+                .help("\(action) (Space)").accessibilityLabel("\(action) \(clip.referenceName)")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(clip.referenceName.isEmpty ? "Untitled" : clip.referenceName)
+                        .font(.headline).lineLimit(1).help(clip.referenceName)
+                    Spacer(minLength: 0)
+                    Text("\(clip.duration, specifier: "%.1f") s").monospacedDigit().font(.callout).fixedSize()
+                }
                 if missing {
                     Label("Audio unavailable · Script saved", systemImage: "waveform.slash")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).lineLimit(2)
                         .help("Return the WAV to VoiceData/outputs and reopen VoiceShadows to play it.")
                 }
-                Text(clip.scriptText).lineLimit(2)
-                Text("\(clip.presetLabel)  ·  \(clip.duration, specifier: "%.1f") s  ·  \(clip.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                if playing {
-                    HStack {
-                        Text(RecordingTransport.timecode(player.currentTime)).font(.caption).monospacedDigit()
-                        Slider(value: Binding(get: { player.currentTime }, set: { player.seek($0) }), in: 0...max(0.1, player.duration))
-                            .accessibilityLabel("Playback position")
-                            .accessibilityValue(RecordingTransport.timecode(player.currentTime))
-                        Text(RecordingTransport.timecode(player.duration)).font(.caption).monospacedDigit()
-                    }
-                }
+                Text(clip.scriptText).lineSpacing(2).lineLimit(2)
+                Text("\(clip.presetLabel)  ·  \(clip.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                if active { PlaybackScrubber(player: player) }
             }
-            Spacer()
-            Button("Export…") { store.exportClip(clip) }.disabled(missing).help("Export as WAV (⌘E)")
             Menu("Clip Actions", systemImage: "ellipsis.circle") { menu(for: clip) }
                 .menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly).help("More actions")
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 9)
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct PlaybackScrubber: View {
+    let player: AudioPlayer
+    var body: some View {
+        HStack {
+            Text(RecordingTransport.timecode(player.currentTime)).font(.caption).monospacedDigit()
+            Slider(value: Binding(get: { player.currentTime }, set: { player.seek($0) }), in: 0...max(0.1, player.duration))
+                .accessibilityLabel("Playback position")
+                .accessibilityValue(RecordingTransport.timecode(player.currentTime))
+        }
     }
 }
 
@@ -330,10 +385,19 @@ struct ClipsView: View {
 struct ClipInspector: View {
     @EnvironmentObject var store: WorkspaceStore
     let clip: GeneratedClip?
+    let restore: (GeneratedClip) -> Void
+    let reuseScript: (GeneratedClip) -> Void
 
     var body: some View {
         if let clip {
             Form {
+                Section {
+                    if clip.settings != nil && store.references.contains(where: { $0.id == clip.referenceId }) {
+                        Button("Restore Voice and Settings…") { restore(clip) }
+                            .help("Load the saved script, voice and delivery in Create Speech")
+                    }
+                    Button("Reuse Script") { reuseScript(clip) }
+                }
                 Section("Take") {
                     LabeledContent("Voice", value: clip.referenceName)
                     LabeledContent("Length") { Text(String(format: "%.1f s", clip.duration)).monospacedDigit() }

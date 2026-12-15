@@ -32,6 +32,9 @@ struct VoiceEditor: View {
     @EnvironmentObject var session: StudioSession
     @Binding var voice: VoiceReference
     @State private var peaks: [Float] = []
+    @State private var waveformFailed = false
+    @State private var retry = 0
+    @State private var analysisFailed = false
     @State private var draggingStart: Bool?
     @State private var draft: VoiceReference?
     @State private var scanning = false
@@ -43,37 +46,51 @@ struct VoiceEditor: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    TextField("Voice name", text: $voice.name).font(.title.bold()).textFieldStyle(.plain)
-                        .accessibilityLabel("Voice name")
-                    Menu("Voice Options", systemImage: "ellipsis.circle") {
-                        Button("Show in Finder") { reveal(url) }
-                        Divider()
-                        Button("Remove Voice…", role: .destructive) { session.voiceRemoval = voice }.disabled(store.isGenerating)
-                    }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly).help("More actions")
-                }
-                HStack {
-                    Text(String(format: "%@   ·   %g kHz   ·   %.2f s", voice.originalFormat ?? "WAV",
-                                Double(voice.sampleRate) / 1000, voice.duration))
-                    if let reading, draft == nil {
-                        Text(String(format: "·   Selected peak %.1f dBFS", reading.peakDb)).monospacedDigit()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        TextField("Voice name", text: $voice.name).font(.title.weight(.semibold)).textFieldStyle(.plain)
+                            .accessibilityLabel("Voice name")
+                        Menu("Voice Options", systemImage: "ellipsis.circle") {
+                            Button("Show in Finder") { reveal(url) }
+                            Divider()
+                            Button("Remove Voice…", role: .destructive) { session.voiceRemoval = voice }.disabled(store.isGenerating)
+                        }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly).help("More actions")
                     }
-                }.foregroundStyle(.secondary)
+                    HStack {
+                        Text(String(format: "%@   ·   %g kHz   ·   %.2f s", voice.originalFormat ?? "WAV",
+                                    Double(voice.sampleRate) / 1000, voice.duration))
+                        if let reading, draft == nil {
+                            Text(String(format: "·   Selected peak %.1f dBFS", reading.peakDb)).monospacedDigit()
+                        }
+                    }.foregroundStyle(.secondary)
+                }
                 VStack(spacing: 14) {
                     HStack {
-                        Button(playing ? "Stop" : "Play Segment", systemImage: playing ? "stop.fill" : "play.fill") {
-                            player.togglePlay(url: url, start: voice.trimStart, end: voice.segmentEnd)
-                        }.disabled(!voice.isDurationValid).help("Play the selected segment (Space)")
+                        let loading = player.loadingURL == url
+                        let action = loading ? "Cancel" : playing ? (player.isPlaying ? "Pause" : "Resume") : "Play Segment"
+                        Button(action, systemImage: loading ? "xmark" : playing && player.isPlaying ? "pause.fill" : "play.fill") {
+                            _ = session.playPause(store: store, player: player)
+                        }.disabled(!voice.isDurationValid).help("\(action) (Space)")
                         if player.loadingURL == url { ProgressView().controlSize(.small).accessibilityLabel("Preparing preview") }
                         Text(String(format: "%.2f s selected", segment.effectiveDuration)).monospacedDigit()
                         Spacer()
                         if voice.duration > 45 {
                             Button(scanning ? "Scanning…" : "Find 18s", action: suggest).disabled(scanning)
                         }
-                        Button("Select All") { voice.trimStart = 0; voice.trimEnd = 0 }
+                        Button("Select All") { applyTrim(0, 0) }
                             .help("Use the whole recording")
                     }
-                    timeline
+                    if waveformFailed || analysisFailed {
+                        HStack {
+                            Label("Couldn’t read this audio. Check the original file or import it again.", systemImage: "waveform.slash")
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Retry") { retry += 1 }
+                        }.frame(minHeight: 90)
+                    } else if peaks.isEmpty {
+                        ProgressView("Loading waveform…").controlSize(.small).frame(height: 100)
+                    } else {
+                        timeline
+                    }
                     HStack {
                         boundary(true)
                         Spacer()
@@ -85,7 +102,7 @@ struct VoiceEditor: View {
                     }
                 }.panel()
                 HStack {
-                    Text("Transcript").font(.title3.bold())
+                    Text("Transcript").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if store.isTranscribing { ProgressView().controlSize(.small).accessibilityLabel("Transcribing") }
                     Button("Transcribe on Mac", systemImage: "text.bubble") { store.autoTranscribeSelected() }
@@ -100,32 +117,67 @@ struct VoiceEditor: View {
                         Button("Words Match") { voice.confirmTranscript() }
                     }.padding(12).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                 }
-                TextEditor(text: $voice.transcript).font(.body).scrollContentBackground(.hidden)
-                    .frame(minHeight: 120).panel().accessibilityLabel("Exact transcript")
+                VStack(alignment: .trailing, spacing: 8) {
+                    TextEditor(text: $voice.transcript).font(.system(size: 16)).lineSpacing(5).scrollContentBackground(.hidden)
+                        .frame(minHeight: 120).accessibilityLabel("Exact transcript")
+                        .overlay(alignment: .topLeading) {
+                            if voice.transcript.isEmpty {
+                                Text("Type the exact words in this selection…").font(.system(size: 16))
+                                    .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                    Text("\(voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count) / 2,500 characters")
+                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                }.panel()
                 HStack {
                     Text(voice.guidance ?? "Check every word against the selected segment.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Create Speech", systemImage: "arrow.right") { session.tab = .clone }
-                        .primaryControl().controlSize(.large).disabled(!voice.isReadyForCloning || reading?.signalMissing == true)
+                        .primaryControl().controlSize(.large).disabled(!voice.isReadyForCloning || reading?.signalMissing == true || analysisFailed || waveformFailed)
                 }
-            }.padding(24).frame(maxWidth: 1000)
+            }.padding(24).frame(maxWidth: 900).frame(maxWidth: .infinity)
         }
-        .task(id: voice.selection) {
+        .task(id: [voice.trimStart, voice.segmentEnd, Double(retry)]) {
             reading = nil
+            analysisFailed = false
             guard voice.isDurationValid else { return }
             let source = url, range = voice.selection
             let scan = Task.detached(priority: .utility) {
                 try ReferenceWindow(url: source, start: range.start, end: range.end)
             }
             let value = await withTaskCancellationHandler { try? await scan.value } onCancel: { scan.cancel() }
-            if !Task.isCancelled { reading = value }
+            if !Task.isCancelled {
+                reading = value
+                analysisFailed = value == nil
+                if analysisFailed || waveformFailed {
+                    session.reportMeasurement(for: voice, problem: "Check the source file and retry in Voice Editor.")
+                } else {
+                    session.reportMeasurement(for: voice, problem: value?.signalMissing == true ? value?.advice : nil)
+                }
+            }
         }
-        .task(id: url) {
+        // The parent keys this view by reference ID, so retry is the only in-place reload.
+        .task(id: retry) {
+            waveformFailed = false
+            peaks = []
             let source = url
             let task = Task.detached(priority: .utility) { try Waveform.peaks(url: source) }
-            peaks = await withTaskCancellationHandler { (try? await task.value) ?? [] } onCancel: { task.cancel() }
+            let result = await withTaskCancellationHandler { try? await task.value } onCancel: { task.cancel() }
+            guard !Task.isCancelled else { return }
+            peaks = result ?? []
+            waveformFailed = peaks.isEmpty
+        }
+        .onChange(of: waveformFailed) { _, failed in
+            if failed { session.reportMeasurement(for: voice, problem: "Check the source file and retry in Voice Editor.") }
         }
         .onChange(of: [voice.trimStart, voice.trimEnd]) { if playing { player.stop() } }
+    }
+
+    private func applyTrim(_ start: Double, _ end: Double) {
+        var updated = voice
+        updated.trimStart = start
+        updated.trimEnd = end
+        voice = updated
     }
 
     private func suggest() {
@@ -136,8 +188,7 @@ struct VoiceEditor: View {
             let bounds = await Task.detached { WorkspaceStore.findBestWindow(at: source) }.value
             scanning = false
             guard voice == original, store.selectedReferenceId == original.id else { return }
-            voice.trimStart = bounds.0
-            voice.trimEnd = bounds.1
+            applyTrim(bounds.0, bounds.1)
         }
     }
 
@@ -161,12 +212,12 @@ struct VoiceEditor: View {
             let right = width * segment.segmentEnd / length
             Canvas { context, size in
                 let area = CGRect(x: left, y: 0, width: max(0, right - left), height: size.height)
-                context.fill(Path(area), with: .color(.accentColor.opacity(0.14)))
+                context.fill(Path(area), with: .color(.accentColor.opacity(0.09)))
                 let step = width / CGFloat(max(1, peaks.count))
                 let scale = max(peaks.max() ?? 0, 0.01)
                 for (i, peak) in peaks.enumerated() {
                     let x = CGFloat(i) * step
-                    let h = max(2, CGFloat(peak / scale) * size.height * 0.88)
+                    let h = max(2, CGFloat(peak / scale) * size.height * 0.78)
                     let rect = CGRect(x: x, y: (size.height - h)/2, width: max(1, step * 0.72), height: h)
                     context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(x >= left && x <= right ? .accentColor : .secondary.opacity(0.45)))
                 }
@@ -174,11 +225,12 @@ struct VoiceEditor: View {
                     context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(.accentColor))
                     context.fill(Path(roundedRect: CGRect(x: x - 5, y: size.height / 2 - 14, width: 10, height: 28), cornerRadius: 5), with: .color(.accentColor))
                 }
-                if playing {
-                    let x = left + width * player.currentTime / length
-                    context.fill(Path(CGRect(x: x, y: 0, width: 2, height: size.height)), with: .color(.red))
-                }
-            }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 1).onChanged { event in
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .leading) {
+                if playing { PlaybackCursor(player: player, start: left, pointsPerSecond: width / length) }
+            }
+            .contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 1).onChanged { event in
                 if draggingStart == nil {
                     draggingStart = abs(event.startLocation.x - left) < abs(event.startLocation.x - right)
                     if playing { player.stop() }
@@ -187,7 +239,7 @@ struct VoiceEditor: View {
                 candidate.moveBoundary(start: draggingStart == true, to: event.location.x / max(width, 1) * length)
                 draft = candidate
             }.onEnded { _ in
-                if let draft { voice.trimStart = draft.trimStart; voice.trimEnd = draft.trimEnd }
+                if let draft { applyTrim(draft.trimStart, draft.trimEnd) }
                 draft = nil
                 draggingStart = nil
             })
@@ -195,5 +247,16 @@ struct VoiceEditor: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Waveform")
             .accessibilityValue(String(format: "Selected %.2f to %.2f seconds of %.2f", segment.trimStart, segment.segmentEnd, voice.duration))
+    }
+}
+
+private struct PlaybackCursor: View {
+    let player: AudioPlayer
+    let start: CGFloat
+    let pointsPerSecond: CGFloat
+    var body: some View {
+        Rectangle().fill(.primary).frame(width: 2)
+            .offset(x: start + pointsPerSecond * player.currentTime)
+            .allowsHitTesting(false)
     }
 }

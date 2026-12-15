@@ -137,9 +137,9 @@ struct StudioCommands: Commands {
                     .disabled(locked)
             }
             Divider()
-            Button(session.showClipInspector ? "Hide Clip Details" : "Show Clip Details") {
+            Button(session.tab == .clips && session.showClipInspector ? "Hide Clip Details" : "Show Clip Details") {
+                session.showClipInspector = session.tab != .clips || !session.showClipInspector
                 session.tab = .clips
-                session.showClipInspector.toggle()
             }
             .keyboardShortcut("i", modifiers: [.command, .option]).disabled(locked)
             Divider()
@@ -164,7 +164,7 @@ struct StudioCommands: Commands {
             Divider()
             // Space, J and L are handled in the window so they never steal typing.
             Button("Play or Pause (Space)") { _ = session.playPause(store: store, player: player) }
-                .disabled(locked)
+                .disabled(locked || !session.canPlay(store: store))
             Button("Stop Playback") { player.stop() }.disabled(player.playingURL == nil)
         }
         CommandGroup(replacing: .help) {
@@ -210,13 +210,13 @@ struct ContentView: View {
                             }
                         }
                     case .clone: SpeechView()
-                    case .clips: ClipsView()
+                    case .clips: ClipsView(searchFocused: searchFocused)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if store.isGenerating { GenerationBar() }
             }
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.48))
             .navigationTitle(session.tab.rawValue)
-            .navigationSubtitle(store.selectedReference.map { "Voice: \($0.name.isEmpty ? "Untitled" : $0.name)" } ?? "")
             .toolbar { toolbar }
         }
         .searchable(text: $session.query, placement: .toolbar, prompt: "Search voices and clips")
@@ -227,7 +227,7 @@ struct ContentView: View {
             return session.playPause(store: store, player: player) ? .handled : .ignored
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "jklJKL"), phases: .down) { press in
-            guard !Self.isEditingText, session.tab == .clips || session.tab == .inspect, player.playingURL != nil
+            guard !Self.isEditingText, session.hasPlaybackPage, player.playingURL != nil
             else { return .ignored }
             switch press.characters.lowercased() {
             case "j": player.skip(by: -5)
@@ -243,11 +243,17 @@ struct ContentView: View {
         .onChange(of: store.references.count) { old, new in
             if new > old { session.query = ""; if !recorder.busy { session.tab = .inspect } }
         }
-        .onChange(of: session.tab) { player.stop() }
+        .onChange(of: session.tab) {
+            player.stop()
+            searchFocused = false
+        }
         .onChange(of: store.selectedReferenceId) { player.stop() }
         .onChange(of: store.generatedClips.count) { old, new in
             guard new > old, let newest = store.generatedClips.first else { return }
-            session.selectedClipID = newest.id
+            if session.tab == .clone || session.tab == .clips {
+                if !newest.matches(session.query) { session.query = "" }
+                session.selectedClipID = newest.id
+            }
             if session.tab == .clone { session.tab = .clips }
         }
         .onChange(of: recorder.interruptedTake) { _, url in
@@ -256,7 +262,7 @@ struct ContentView: View {
             recorder.interruptedTake = nil
             Task { await store.registerRecordedTake(url: url, script: script) }
         }
-        .onChange(of: store.engineChecked) {
+        .onChange(of: store.engineChecked, initial: true) {
             // Offer setup once, on the first launch without an engine.
             if store.engineChecked && !store.engineReady && !didOfferEngineSetup {
                 didOfferEngineSetup = true
@@ -298,9 +304,6 @@ struct ContentView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            EngineStatusButton()
-        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { store.presentImportWAVPanel() } label: {
                 Label("Import Audio", systemImage: "square.and.arrow.down")
@@ -316,12 +319,6 @@ struct ContentView: View {
                     Label("Clip Details", systemImage: "info.circle")
                 }
                 .help("Show or hide the clip details (⌥⌘I)")
-            case .clone:
-                Button { session.generate(store: store) } label: {
-                    Label("Generate", systemImage: "waveform")
-                }
-                .disabled(store.isGenerating || session.generationIssue(store: store) != nil)
-                .help("Generate speech with the selected voice (⌘↩)")
             default:
                 EmptyView()
             }
@@ -369,15 +366,20 @@ struct StudioSidebar: View {
             }
             Section {
                 if store.references.isEmpty {
-                    Text("Record a take or drop audio here.").foregroundStyle(.secondary).font(.callout)
+                    Button("Import Audio…", systemImage: "plus.circle") { store.presentImportWAVPanel() }
+                        .buttonStyle(.borderless).help("Import audio or drop a recording in this window")
                 } else if results.isEmpty {
-                    Text("No voices match “\(session.query)”.").foregroundStyle(.secondary).font(.callout)
+                    Text("No matching voices").foregroundStyle(.secondary).font(.callout)
+                    Button("Clear Search") { session.query = "" }.buttonStyle(.borderless)
                 }
                 ForEach(results) { voice in
                     VoiceRow(voice: voice, current: voice.id == store.selectedReferenceId)
                         .tag(Item.voice(voice.id))
                         .contextMenu {
-                            Button("Edit Voice") { selection.wrappedValue = .voice(voice.id) }
+                            Button("Edit Voice") {
+                                selection.wrappedValue = .voice(voice.id)
+                                session.tab = .inspect
+                            }
                             Button("Use for Speech") {
                                 store.selectedReferenceId = voice.id
                                 store.saveLibrary()
@@ -400,6 +402,9 @@ struct StudioSidebar: View {
         }
         .listStyle(.sidebar)
         .disabled(recorder.busy)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            EngineStatusButton().padding(.horizontal, 14).padding(.vertical, 12)
+        }
     }
 }
 
@@ -413,10 +418,10 @@ struct VoiceRow: View {
             Image(systemName: voice.source == .recorded ? "mic" : "waveform")
                 .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(voice.name.isEmpty ? "Untitled" : voice.name).lineLimit(1)
+                Text(voice.name.isEmpty ? "Untitled" : voice.name).lineLimit(1).help(voice.name)
                 Label(String(format: "%.1f s · %@", voice.effectiveDuration, ready ? "Ready" : "Needs review"),
                       systemImage: ready ? "checkmark.circle" : "exclamationmark.circle")
-                    .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .labelStyle(.titleAndIcon).font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer(minLength: 4)
             if current {
@@ -424,12 +429,12 @@ struct VoiceRow: View {
                     .help("Voice used for speech").accessibilityLabel("Current voice")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The toolbar engine indicator: one glance says whether generation can run.
+/// The sidebar engine indicator: one glance says whether generation can run.
 struct EngineStatusButton: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var session: StudioSession
@@ -438,10 +443,15 @@ struct EngineStatusButton: View {
     var body: some View {
         let state = store.engineState
         Button { details.toggle() } label: {
-            Label(state.title, systemImage: state.symbol)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Self.tint(state))
+            HStack(spacing: 8) {
+                Image(systemName: state.symbol).foregroundStyle(Self.tint(state))
+                Text(state.title).font(.body.weight(.medium)).lineLimit(2)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .padding(7).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .help(state.detail)
         .accessibilityLabel("Voice engine")
         .accessibilityValue(state.title)
@@ -486,7 +496,12 @@ struct StudioBanner: View {
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
                     .foregroundStyle(isError ? Color.orange : Color.accentColor)
                     .accessibilityHidden(true)
-                Text(message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .vertical) {
+                    Text(message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { Text(message).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                }
+                .frame(minWidth: 160, maxWidth: .infinity, maxHeight: 76, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if let action = store.bannerAction { actionButton(action) }
                 Button("Dismiss", systemImage: "xmark") {
@@ -526,11 +541,11 @@ struct GenerationBar: View {
             Divider()
             HStack(spacing: 16) {
                 ProgressView(value: store.generationProgress)
-                    .frame(width: 180)
+                    .frame(minWidth: 60, idealWidth: 160, maxWidth: 180)
                     .accessibilityLabel("Generation progress")
                     .accessibilityValue("\(Int(store.generationProgress * 100)) percent")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(store.generationMessage).lineLimit(1)
+                    Text(store.generationMessage).lineLimit(2).help(store.generationMessage)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(Self.caption(progress: store.generationProgress, started: store.generationStartedAt, now: context.date))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -559,9 +574,9 @@ func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) 
 extension View {
     /// A grouped content section on the window background.
     func panel() -> some View {
-        padding(16)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(nsColor: .separatorColor)))
+        padding(18)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75))
     }
 
     @ViewBuilder func primaryControl() -> some View {
