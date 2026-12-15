@@ -419,9 +419,10 @@ struct VoiceRow: View {
                 .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(voice.name.isEmpty ? "Untitled" : voice.name).lineLimit(1).help(voice.name)
-                Label(String(format: "%.1f s · %@", voice.effectiveDuration, ready ? "Ready" : "Needs review"),
+                Label(String(format: "%.1f s · %@", voice.effectiveDuration, ready ? "Ready" : "Review"),
                       systemImage: ready ? "checkmark.circle" : "exclamationmark.circle")
                     .labelStyle(.titleAndIcon).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    .help(voice.guidance ?? (voice.needsTranscriptReview ? "Check the transcript against the new trim." : "Ready for speech"))
             }
             Spacer(minLength: 4)
             if current {

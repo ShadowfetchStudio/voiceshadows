@@ -31,6 +31,7 @@ struct VoiceEditor: View {
     @EnvironmentObject var player: AudioPlayer
     @EnvironmentObject var session: StudioSession
     @Binding var voice: VoiceReference
+    @FocusState private var waveformFocused: Bool
     @State private var peaks: [Float] = []
     @State private var waveformFailed = false
     @State private var retry = 0
@@ -69,6 +70,7 @@ struct VoiceEditor: View {
                         let loading = player.loadingURL == url
                         let action = loading ? "Cancel" : playing ? (player.isPlaying ? "Pause" : "Resume") : "Play Segment"
                         Button(action, systemImage: loading ? "xmark" : playing && player.isPlaying ? "pause.fill" : "play.fill") {
+                            waveformFocused = true
                             _ = session.playPause(store: store, player: player)
                         }.disabled(!voice.isDurationValid).help("\(action) (Space)")
                         if player.loadingURL == url { ProgressView().controlSize(.small).accessibilityLabel("Preparing preview") }
@@ -90,6 +92,14 @@ struct VoiceEditor: View {
                         ProgressView("Loading waveform…").controlSize(.small).frame(height: 100)
                     } else {
                         timeline
+                            .focusable()
+                            .focused($waveformFocused)
+                            .onAppear {
+                                // Keyboard navigation can leave the window itself as first responder.
+                                // Never steal focus if someone is already typing as the waveform loads.
+                                if !(NSApp.keyWindow?.firstResponder is NSText) { waveformFocused = true }
+                            }
+                            .accessibilityHint("Space plays or pauses the selection. Use the start and end fields to trim.")
                     }
                     HStack {
                         boundary(true)
@@ -232,6 +242,7 @@ struct VoiceEditor: View {
             }
             .contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 1).onChanged { event in
                 if draggingStart == nil {
+                    waveformFocused = true
                     draggingStart = abs(event.startLocation.x - left) < abs(event.startLocation.x - right)
                     if playing { player.stop() }
                 }
