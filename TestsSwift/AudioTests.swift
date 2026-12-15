@@ -67,3 +67,56 @@ import Testing
     }
     #expect(try Waveform.peaks(url: url, count: 4) == [0, 0, 0.75, 0])
 }
+
+@Test(arguments: [-1.0, 0.0, 0.5, 1.0])
+func stereoImportAndPreviewRespectTheSelectedSound(rightScale: Double) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("stereo.caf")
+    let converted = folder.appendingPathComponent("import.wav")
+    let preview = folder.appendingPathComponent("selection.wav")
+    let rate = 24000
+    let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)!
+    do {
+        let file = try AVAudioFile(forWriting: source, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(5 * rate))!
+        buffer.frameLength = buffer.frameCapacity
+        let data = try #require(buffer.floatChannelData)
+        for i in 0..<(5 * rate) {
+            // Loud, in-phase boundaries must not decide the mix for the selected center.
+            let signal = Float(sin(2 * Double.pi * 440 * Double(i) / Double(rate)))
+            let center = (rate..<(rate * 4)).contains(i)
+            data[0][i] = signal * (center ? 0.25 : 0.8)
+            data[1][i] = data[0][i] * (center ? Float(rightScale) : 1)
+        }
+        try file.write(from: buffer)
+    }
+
+    try WorkspaceStore.convertToWAV(inputURL: source, outputURL: converted)
+    let info = try WorkspaceStore.analyzeWAV(at: converted)
+    #expect(info.channels == 2)
+    #expect(info.sampleRate == rate)
+    #expect(info.duration == 5)
+    try WorkspaceStore.extractTrimmedWAV(inputURL: converted, outputURL: preview, trimStart: 1, trimEnd: 4)
+    let slice = try WorkspaceStore.analyzeWAV(at: preview)
+    #expect(slice.channels == 1)
+    #expect(slice.duration == 3)
+    let peak = rightScale == 0.5 ? 0.1875 : 0.25
+    #expect(abs(slice.peakDb - 20 * log10(peak)) < 0.01)
+    #expect(abs(slice.rmsDb - 20 * log10(peak / sqrt(2))) < 0.01)
+}
+
+@Test func decodedMP3KeepsSourceRateAndLength() throws {
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("tests/fixtures/librivox_sample_128kb.mp3")
+    let input = try AVAudioFile(forReading: fixture)
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try WorkspaceStore.convertToWAV(inputURL: fixture, outputURL: url)
+    let output = try AVAudioFile(forReading: url)
+    #expect(output.processingFormat.sampleRate == input.processingFormat.sampleRate)
+    #expect(output.processingFormat.channelCount == input.processingFormat.channelCount)
+    #expect(abs(Double(output.length - input.length)) / output.processingFormat.sampleRate < 0.1)
+    #expect(try WorkspaceStore.analyzeWAV(at: url).peakDb > -40)
+}

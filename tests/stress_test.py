@@ -130,6 +130,61 @@ def test_tempo():
         print(f"[PASS] {speed}x tempo: {len(out)/rate:.3f}s, {pitch:.2f} Hz")
 
 
+def test_stereo_and_signal():
+    rate = 24000
+    t = np.arange(5 * rate) / rate
+    wave = (0.25 * np.sin(2 * np.pi * 440 * t)).astype("float32")
+    center = slice(rate, 4 * rate)
+    with tempfile.TemporaryDirectory(prefix="vs-stereo-") as tmp:
+        source = Path(tmp) / "test.wav"
+        for scale in (-1, 0, 0.5, 1):
+            audio = np.column_stack([wave, wave])
+            audio[center, 1] *= scale
+            sf.write(source, audio, rate, subtype="PCM_24")
+            mono, actual_rate = engine.read_segment(source, 1, 4)
+            expected = wave[center] * (0.75 if scale == 0.5 else 1)
+            assert actual_rate == rate and np.allclose(mono, expected, atol=2e-7), scale
+            engine.validate_reference(mono, rate)
+        sf.write(source, np.column_stack([-wave, wave]), rate, subtype="PCM_24")
+        report = run_analyze(source)
+        assert abs(report["peakDb"] + 12) < 0.1, report
+    silent = np.zeros(3 * rate, dtype="float32")
+    click = silent.copy()
+    click[rate] = 0.9
+    for bad in [silent, silent + 0.3, silent + np.nan, click, wave * 0.001]:
+        try:
+            engine.validate_reference(bad, rate)
+        except ValueError:
+            continue
+        raise AssertionError("invalid reference accepted")
+    print("[PASS] Stereo cancellation, quiet channels, silence, DC and isolated clicks")
+
+
+def test_bad_reference_fails_before_model_load():
+    with tempfile.TemporaryDirectory(prefix="vs-invalid-") as tmp:
+        folder = Path(tmp)
+        (folder / "model").mkdir()
+        (folder / "model/config.json").write_text("{}")
+        (folder / "ready.json").write_text("{}")
+        text = folder / "words.txt"
+        text.write_text("Testing local validation.")
+        audio = folder / "dc.wav"
+        sf.write(audio, np.full(4 * 24000, 0.2, dtype="float32"), 24000)
+        output = folder / "existing.wav"
+        output.write_bytes(b"preserve")
+        process = subprocess.run([
+            str(PYTHON), str(ENGINE), "--reference", str(audio), "--runtime-dir", tmp,
+            "--script-file", str(text), "--transcript-file", str(text), "--output", str(output),
+            "--no-mp3-optimize",
+        ], text=True, capture_output=True, timeout=30)
+        assert process.returncode == 1
+        events = [json.loads(line) for line in process.stdout.splitlines()]
+        assert events[-1]["type"] == "error" and "Too little audio" in events[-1]["message"]
+        assert all("Loading Qwen" not in event["message"] for event in events)
+        assert output.read_bytes() == b"preserve"
+    print("[PASS] Input rejection before model loading preserves the destination")
+
+
 def test_reference_bounds():
     for start, end in [(0, 3), (10, 55)]:
         segment, rate = engine.read_segment(FIXTURE_MP3, start, end)
@@ -145,6 +200,8 @@ def test_reference_bounds():
 
 if __name__ == "__main__":
     test_tempo()
+    test_stereo_and_signal()
+    test_bad_reference_fails_before_model_load()
     test_reference_bounds()
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()

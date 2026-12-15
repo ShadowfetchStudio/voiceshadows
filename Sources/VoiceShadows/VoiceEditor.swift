@@ -57,7 +57,7 @@ struct VoiceEditor: View {
                 VStack(spacing: 14) {
                     HStack {
                         Button(playing ? "Stop" : "Play Segment", systemImage: playing ? "stop.fill" : "play.fill") {
-                            player.togglePlay(url: url, start: voice.trimStart, end: voice.trimEnd)
+                            player.togglePlay(url: url, start: voice.trimStart, end: voice.segmentEnd)
                         }.disabled(!voice.isDurationValid)
                         Text(String(format: "%.2fs selected", segment.effectiveDuration)).monospacedDigit()
                         Spacer()

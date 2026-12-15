@@ -257,7 +257,7 @@ def find_best_window(path: Path, target_seconds: float = 18.0) -> tuple[float, f
     import soundfile as sf
 
     data, sr = sf.read(path, dtype="float32", always_2d=True)
-    mono = data.mean(axis=1, dtype=np.float32)
+    mono = reference_mono(data)
     total = len(mono) / float(sr)
     if total <= 45.0:
         return (0.0, 0.0)
@@ -290,8 +290,8 @@ def analyze_audio(path: Path) -> None:
 
     info = sf.info(path)
     data, sr = sf.read(path, dtype="float32", always_2d=True)
-    mono = data.mean(axis=1, dtype=np.float32)
-    peak = float(np.max(np.abs(mono))) if mono.size else 0.0
+    mono = reference_mono(data)
+    peak = float(np.max(np.abs(data))) if data.size else 0.0
     rms = float(np.sqrt(np.mean(np.square(mono)))) if mono.size else 0.0
     peak_db = 20.0 * math.log10(peak) if peak > 1e-7 else -96.0
     rms_db = 20.0 * math.log10(rms) if rms > 1e-7 else -96.0
@@ -345,8 +345,40 @@ def adjust_speed(samples, rate: int, speed: float):
     return output.copy()
 
 
-def read_segment(path, start, end):
+def reference_mono(data):
+    """Use a single mix for the selection. Preserve normal aligned stereo."""
     import numpy as np
+
+    if not np.isfinite(data).all():
+        raise ValueError("The recording contains invalid samples. Import a different file.")
+    if data.shape[1] == 1 or len(data) == 0:
+        return data[:, 0]
+    mono = np.mean(data, axis=1, dtype=np.float32)
+    # Compare AC power, excluding DC offsets. A silent side halves the
+    # amplitude and inverted channels can cancel it completely.
+    powers = np.var(data, axis=0, dtype=np.float64)
+    # Prefer the first channel on ties within quantization noise to avoid
+    # flipping the waveform when a trim moves by a few frames.
+    strongest = int(np.argmax(powers >= np.max(powers) * 0.99999))
+    if np.var(mono, dtype=np.float64) < 0.55 ** 2 * powers[strongest]:
+        return data[:, strongest]
+    return mono
+
+
+def validate_reference(samples, rate):
+    """Require sustained signal, not just a DC offset or a stray click."""
+    import numpy as np
+
+    if not samples.size or not np.isfinite(samples).all() or np.max(np.abs(samples)) < 0.002:
+        raise ValueError("The reference audio is too quiet to clone. Record or import a clearer sample.")
+    block = max(1, round(rate * 0.02))
+    frames = samples[: len(samples) // block * block].reshape(-1, block)
+    active = np.count_nonzero(np.var(frames, axis=1, dtype=np.float64) >= 0.0005 ** 2)
+    if active * block < rate * 0.24:
+        raise ValueError("Too little audio in the selected segment. Check the trim or record a clearer take.")
+
+
+def read_segment(path, start, end):
     import soundfile as sf
 
     with sf.SoundFile(path) as audio:
@@ -362,7 +394,7 @@ def read_segment(path, start, end):
         data = audio.read(last - first, dtype="float32", always_2d=True)
         if len(data) != last - first:
             raise ValueError("Could not read the complete reference segment.")
-        return data.mean(axis=1, dtype=np.float32), rate
+        return reference_mono(data), rate
 
 
 def load_voice_model(model_path: Path):
@@ -415,24 +447,18 @@ def synthesize(args) -> None:
     if not chunks:
         raise ValueError("Enter a script before generating speech.")
 
-    emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
+    emit("progress", completed=0, total=len(chunks), message="Checking selected audio…")
     set_offline_environment(runtime_dir)
 
     with redirect_stdout(sys.stderr):
-        import mlx.core as mx
+        if len(transcript) > 2_500:
+            raise ValueError("Keep the reference transcript to 2,500 characters or fewer.")
+        source, source_rate = read_segment(args.reference, args.trim_start, args.trim_end)
+        validate_reference(source, source_rate)
+
         import numpy as np
         import soundfile as sf
         from scipy.signal import resample_poly
-
-        if args.seed is not None:
-            mx.random.seed(args.seed)
-
-        source, source_rate = read_segment(args.reference, args.trim_start, args.trim_end)
-        if len(transcript) > 2_500:
-            raise ValueError("Use a reference transcript under 2,500 characters.")
-
-        if not np.isfinite(source).all() or np.max(np.abs(source)) < 0.002:
-            raise ValueError("The reference audio is too quiet to clone. Record or import a clearer sample.")
 
         mp3_opt = should_enhance_mp3(args.reference, args.mp3_optimize)
         if args.clean_audio or mp3_opt:
@@ -441,8 +467,13 @@ def synthesize(args) -> None:
         if source_rate != MODEL_SAMPLE_RATE:
             common = math.gcd(source_rate, MODEL_SAMPLE_RATE)
             source = resample_poly(source, MODEL_SAMPLE_RATE // common, source_rate // common).astype(np.float32)
-        reference = mx.array(source)
+        validate_reference(source, MODEL_SAMPLE_RATE)
+        emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
+        import mlx.core as mx
 
+        if args.seed is not None:
+            mx.random.seed(args.seed)
+        reference = mx.array(source)
         model = load_voice_model(model_path)
 
         gen_kwargs = {

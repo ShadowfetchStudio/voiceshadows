@@ -49,3 +49,9 @@ For a local quality comparison, rendered three prompts for each of two synthetic
 ### Output peaks
 
 A single 0.99 transient in a three-second 440 Hz tone triggered tanh saturation across the entire chunk. In the unaffected middle second, harmonic distortion rose from under 0.00001% to 0.31654%. The limiter now smooths a local gain envelope around peaks with a 10 ms lead and release. The same test measured 0.0000025% with the transient and a 0.891 sample peak. Stress tests also exercise opposite-polarity peaks, short buffers, fades and rejection of constant, non-finite or silent output. The model check passed. This measures the signal processing path. It cannot establish voice resemblance or rule out audible pumping on real peaks. Recheck with percussive speech and long paragraphs.
+
+### Stereo and reference validation
+
+Two equal, opposite-polarity channels collapsed into silence in import and inference. A silent channel also halved the level. Imports now retain their channels and native rate. Preview, transcription and inference choose one mix for the entire trim, switching to the strongest AC channel if the average falls below 55% of its level. A first run found that tiny PCM quantization differences could flip the chosen polarity. Ties now favor the earlier channel. Analysis checks peaks across all channels.
+
+Four two-channel synthetic cases with different lead-in and tail passed, as did real MP3 decoding and both mono and inverted stereo model checks. Each model check produced 1.477 seconds of finite audio with a 48 kHz mono 24-bit output. The engine rejects DC, isolated clicks and silence before loading weights. The failure path preserves an existing destination. Check asymmetric real-world recordings with unrelated sources on the two channels. Earlier imports already stored as mono may need reimporting from their originals.
