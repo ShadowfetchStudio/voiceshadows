@@ -55,3 +55,39 @@ import Testing
     await reopened.openLibrary()
     #expect(reopened.selectedReference?.name == "New name")
 }
+
+@MainActor @Test func undoTrimKeepsNewWordsAndNames() async throws {
+    let store = try await editingStore()
+    defer { try? FileManager.default.removeItem(at: store.projectRoot) }
+    let voice = try #require(store.selectedReference)
+    let history = TrimHistory()
+    let manager = UndoManager()
+    manager.groupsByEvent = false
+    manager.beginUndoGrouping()
+    history.apply(.init(start: 2, end: 12), to: voice.id, store: store, undo: manager)
+    manager.endUndoGrouping()
+    #expect(store.selectedReference?.needsTranscriptReview == true)
+    store.selectedReference?.name = "New title"
+    store.selectedReference?.transcript = "Corrected"
+    manager.undo()
+    #expect(store.selectedReference?.selection == voice.selection)
+    #expect(store.selectedReference?.name == "New title")
+    #expect(store.selectedReference?.transcript == "Corrected")
+    #expect(store.selectedReference?.needsTranscriptReview == true)
+    manager.redo()
+    #expect(store.selectedReference?.needsTranscriptReview == false)
+    #expect(store.selectedReference?.trimStart == 2)
+    store.selectedReferenceId = nil
+    manager.undo()
+    #expect(store.references.first?.trimStart == 2)
+}
+
+@Test func analysisRejectsInvalidBoundsWithoutTrapping() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try writeWAV(url, seconds: 3)
+    for invalid in [Double.greatestFiniteMagnitude, .nan, .infinity, -1] {
+        #expect(throws: Error.self) { try ReferenceWindow(url: url, start: invalid) }
+        #expect(throws: Error.self) { try ReferenceWindow(url: url, end: invalid) }
+    }
+}

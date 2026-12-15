@@ -272,8 +272,8 @@ struct ContentView: View {
         .dropDestination(for: URL.self) { urls, _ in
             guard !recorder.busy else { return false }
             let audio = urls.filter { WorkspaceStore.importableExtensions.contains($0.pathExtension.lowercased()) }
-            if audio.count < urls.count { store.errorBanner = "Drop WAV, MP3, M4A, AIFF or FLAC files." }
-            store.importAudioFiles(audio)
+            if audio.isEmpty { store.errorBanner = "Drop WAV, MP3, M4A, AIFF or FLAC files." }
+            store.importAudioFiles(audio, skipped: urls.filter { !WorkspaceStore.importableExtensions.contains($0.pathExtension.lowercased()) })
             return !audio.isEmpty
         } isTargeted: { drop = $0 }
         .overlay {

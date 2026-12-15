@@ -30,6 +30,9 @@ struct VoiceEditor: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var player: AudioPlayer
     @EnvironmentObject var session: StudioSession
+    @Environment(\.undoManager) private var undo
+    @State private var history = TrimHistory()
+    @State private var suggestion: Task<Void, Never>?
     @Binding var voice: VoiceReference
     @FocusState private var waveformFocused: Bool
     @State private var peaks: [Float] = []
@@ -75,6 +78,7 @@ struct VoiceEditor: View {
                         }.disabled(!voice.isDurationValid).help("\(action) (Space)")
                         if player.loadingURL == url { ProgressView().controlSize(.small).accessibilityLabel("Preparing preview") }
                         Text(String(format: "%.2f s selected", segment.effectiveDuration)).monospacedDigit()
+                            .foregroundStyle(.secondary)
                         Spacer()
                         if voice.duration > 45 {
                             Button(scanning ? "Scanning…" : "Find 18s", action: suggest).disabled(scanning)
@@ -121,10 +125,19 @@ struct VoiceEditor: View {
                 if voice.needsTranscriptReview {
                     HStack(spacing: 12) {
                         Image(systemName: "text.badge.checkmark").foregroundStyle(.orange).accessibilityHidden(true)
-                        Text("Trim changed. Check the words against the selected audio.")
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Check the words against the new trim.").fontWeight(.medium)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Button("Words Match") { voice.confirmTranscript() }
+                                if let range = voice.transcriptSelection, range.start >= 0,
+                                   range.end > range.start, range.end <= voice.duration {
+                                    Button("Restore Trim") { applyTrim(range.start, range.end) }
+                                        .help("Return to the selection last reviewed with these words")
+                                }
+                            }
+                        }
                         Spacer()
-                        Button("Words Match") { voice.confirmTranscript() }
                     }.padding(12).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                 }
                 VStack(alignment: .trailing, spacing: 8) {
@@ -177,7 +190,12 @@ struct VoiceEditor: View {
             peaks = result ?? []
             waveformFailed = peaks.isEmpty
         }
-        .onDisappear { store.flushPendingEdits() }
+        .onDisappear {
+            suggestion?.cancel()
+            scanning = false
+            undo?.removeAllActions(withTarget: history)
+            store.flushPendingEdits()
+        }
         .onChange(of: waveformFailed) { _, failed in
             if failed { session.reportMeasurement(for: voice, problem: "Check the source file and retry in Voice Editor.") }
         }
@@ -185,27 +203,37 @@ struct VoiceEditor: View {
     }
 
     private func applyTrim(_ start: Double, _ end: Double) {
-        var updated = voice
-        updated.trimStart = start
-        updated.trimEnd = end
-        voice = updated
+        let selection = VoiceReference.Selection(start: start, end: end > 0 ? end : voice.duration)
+        history.apply(selection, to: voice.id, store: store, undo: undo)
     }
 
     private func suggest() {
         let source = url
         let original = voice
         scanning = true
-        Task {
-            let bounds = await Task.detached { WorkspaceStore.findBestWindow(at: source) }.value
+        suggestion = Task {
+            let scan = Task.detached(priority: .userInitiated) {
+                try ReferenceWindow(url: source).best(target: 18)
+            }
+            let bounds = await withTaskCancellationHandler { try? await scan.value } onCancel: { scan.cancel() }
+            guard !Task.isCancelled else { return }
             scanning = false
             guard voice == original, store.selectedReferenceId == original.id else { return }
+            guard let bounds, bounds.1 > bounds.0 else {
+                store.errorBanner = "Couldn’t find a usable segment. Your trim is unchanged. Check the audio file."
+                return
+            }
             applyTrim(bounds.0, bounds.1)
         }
     }
 
     private func boundary(_ start: Bool) -> some View {
         let value = Binding<Double>(get: { start ? segment.trimStart : segment.segmentEnd },
-            set: { voice.moveBoundary(start: start, to: $0) })
+            set: { seconds in
+                var updated = voice
+                updated.moveBoundary(start: start, to: seconds)
+                applyTrim(updated.trimStart, updated.trimEnd)
+            })
         return HStack {
             Text(start ? "Start" : "End")
             TextField("Seconds", value: value, format: .number.precision(.fractionLength(2)))

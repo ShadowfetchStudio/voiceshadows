@@ -16,7 +16,7 @@ private func tone(seconds: Double, rate: Double = 48000, channels: AVAudioChanne
     return buffer
 }
 
-private func writeWAV(_ url: URL, seconds: Double, channels: AVAudioChannelCount = 1) throws {
+func writeWAV(_ url: URL, seconds: Double, channels: AVAudioChannelCount = 1) throws {
     let buffer = tone(seconds: seconds, channels: channels)
     let file = try AVAudioFile(forWriting: url, settings: buffer.format.settings)
     try file.write(from: buffer)
@@ -343,4 +343,17 @@ private let passage = CalibrationScript.all[1]
     #expect(reopened.errorBanner != nil)
     session.tab = .clone
     #expect(session.comparison(in: reopened) == nil)
+}
+
+@MainActor @Test func mixedImportRetainsFailuresAfterSuccess() async throws {
+    let (store, root) = try await openStore()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let good = root.appendingPathComponent("good.wav")
+    try writeWAV(good, seconds: 6)
+    store.importAudioFiles([root.appendingPathComponent("missing.wav"), good])
+    let deadline = ContinuousClock.now + .seconds(5)
+    while store.references.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(store.references.count == 1)
+    #expect(store.errorBanner?.contains("missing.wav") == true)
+    #expect(store.errorBanner?.contains("1 of 2") == true)
 }

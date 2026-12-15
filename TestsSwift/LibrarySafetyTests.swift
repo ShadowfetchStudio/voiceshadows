@@ -113,3 +113,36 @@ private func temporaryLibraryRoot() throws -> URL {
     #expect(fm.fileExists(atPath: document.path))
     #expect(fm.fileExists(atPath: unrelated.path))
 }
+
+@MainActor @Test func librarySafetyExportRechecksReplacedSource() async throws {
+    let root = try temporaryLibraryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(root: root)
+    await store.openLibrary()
+    let clip = GeneratedClip(id: UUID(), referenceId: UUID(), referenceName: "A", scriptText: "",
+        audioFilename: "out.wav", duration: 1, presetLabel: "Test", createdAt: Date())
+    store.generatedClips = [clip]
+    let other = root.appendingPathComponent("other.wav")
+    let dest = root.appendingPathComponent("export.wav")
+    try Data([1]).write(to: other)
+    try Data([2]).write(to: dest)
+    try FileManager.default.createSymbolicLink(at: store.audioURL(for: clip), withDestinationURL: other)
+    await store.export(clip, to: dest)
+    #expect(try Data(contentsOf: dest) == Data([2]))
+    #expect(store.errorBanner != nil)
+}
+
+@MainActor @Test func librarySafetyImportRejectsRedirectedDirectory() async throws {
+    let root = try temporaryLibraryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fm = FileManager.default
+    let store = WorkspaceStore(root: root)
+    await store.openLibrary()
+    try fm.removeItem(at: store.referencesDir)
+    try fm.createSymbolicLink(at: store.referencesDir, withDestinationURL: root)
+    let file = root.appendingPathComponent("sample.wav")
+    try writeWAV(file, seconds: 4)
+    let destination = store.referencesDir.appendingPathComponent("test.wav")
+    #expect(throws: Error.self) { _ = try WorkspaceStore.prepareImport(from: file, to: destination) }
+    #expect(!fm.fileExists(atPath: root.appendingPathComponent("test.wav").path))
+}

@@ -348,16 +348,32 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Imports files one after another without blocking the window.
-    func importAudioFiles(_ urls: [URL]) {
+    func importAudioFiles(_ urls: [URL], skipped: [URL] = []) {
+        guard !urls.isEmpty else { return }
         Task {
-            for url in urls { await importAudioFile(from: url) }
+            var failed = skipped
+            let total = urls.count + skipped.count
+            for (index, url) in urls.enumerated() {
+                let progress = total > 1 ? " (\(index + 1) of \(urls.count))" : ""
+                if await importAudioFile(from: url, progress: progress) == nil { failed.append(url) }
+            }
+            guard total > 1 else { return }
+            let count = total - failed.count
+            if failed.isEmpty {
+                statusBanner = "Imported \(count) voices. Review each transcript in Voice Editor."
+            } else {
+                let names = failed.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
+                let rest = failed.count > 3 ? " and \(failed.count - 3) more" : ""
+                statusBanner = nil
+                errorBanner = "Imported \(count) of \(total). Check the format and access for \(names)\(rest)."
+            }
         }
     }
 
     /// Copies or converts, analyzes and adds one file. All file work runs off the main actor.
     /// A failure removes the partial copy so nothing unlisted stays in VoiceData.
     @discardableResult
-    func importAudioFile(from sourceURL: URL) async -> VoiceReference? {
+    func importAudioFile(from sourceURL: URL, progress: String = "") async -> VoiceReference? {
         errorBanner = nil
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         let ext = sourceURL.pathExtension.lowercased()
@@ -365,7 +381,7 @@ final class WorkspaceStore: ObservableObject {
         let destFilename = "import-\(UUID().uuidString.lowercased()).wav"
         let destURL = referencesDir.appendingPathComponent(destFilename)
         importsInProgress += 1
-        statusBanner = "Importing “\(baseName)”…"
+        statusBanner = "Importing\(progress) “\(baseName)”…"
         defer { importsInProgress -= 1 }
 
         let prepared = await Task.detached(priority: .userInitiated) {
@@ -415,6 +431,9 @@ final class WorkspaceStore: ObservableObject {
         guard input.isFileURL, try fileType(input) == .typeRegular else { throw CocoaError(.fileReadUnsupportedScheme) }
         // A failed copy must never clean up an existing recording. Publish the
         // validated file with a non-replacing move, on the same volume.
+        guard try fileType(destURL.deletingLastPathComponent()) == .typeDirectory else {
+            throw LibraryError.invalidStorage
+        }
         let staged = destURL.deletingLastPathComponent().appendingPathComponent(".vs-import-\(UUID()).wav")
         defer { try? fm.removeItem(at: staged) }
         if sourceURL.pathExtension.lowercased() == "wav" {
@@ -429,7 +448,11 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func autoTranscribeSelected() {
-        guard let ref = selectedReference else { return }
+        guard let ref = selectedReference, !isTranscribing else { return }
+        guard sourceIsAvailable(ref) else {
+            errorBanner = "The original recording is unavailable. Check the library drive and try again."
+            return
+        }
         let sourceURL = audioURL(for: ref)
         let trimStart = ref.trimStart
         let trimEnd = ref.trimEnd
@@ -495,6 +518,10 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func deleteReference(_ ref: VoiceReference) {
+        guard sourceIsAvailable(ref) else {
+            errorBanner = "The original recording is unavailable. Check the library drive and try again."
+            return
+        }
         guard moveToTrash(audioURL(for: ref)) else { return }
         references.removeAll(where: { $0.id == ref.id })
         if selectedReferenceId == ref.id {
@@ -507,7 +534,7 @@ final class WorkspaceStore: ObservableObject {
         // The unavailable-item confirmation only authorizes removal of the entry.
         // A file returned since launch must stay on disk.
         if unavailableClipIDs.remove(clip.id) == nil {
-            guard moveToTrash(audioURL(for: clip)) else { return }
+            guard let url = playableClipURL(clip), moveToTrash(url) else { return }
         }
         generatedClips.removeAll(where: { $0.id == clip.id })
         saveLibrary()
@@ -533,7 +560,7 @@ final class WorkspaceStore: ObservableObject {
 
     /// Copies the clip off the main actor so a long take cannot stall the window.
     func export(_ clip: GeneratedClip, to dest: URL) async {
-        let source = audioURL(for: clip)
+        guard let source = playableClipURL(clip) else { return }
         let result = await Task.detached(priority: .userInitiated) {
             Result { try Self.exportWAV(from: source, to: dest) }
         }.value

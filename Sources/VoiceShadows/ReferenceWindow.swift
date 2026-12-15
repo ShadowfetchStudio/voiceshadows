@@ -17,9 +17,13 @@ struct ReferenceWindow {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let rate = format.sampleRate
-        let first = AVAudioFramePosition((start * rate).rounded(.toNearestOrEven))
-        let last = end > 0 ? min(file.length, AVAudioFramePosition((end * rate).rounded(.toNearestOrEven))) : file.length
-        guard first >= 0, last > first else { throw CocoaError(.fileReadCorruptFile) }
+        guard rate > 0, start >= 0, end >= 0,
+              let first = AVAudioFramePosition(exactly: (start * rate).rounded(.toNearestOrEven)),
+              let limit = AVAudioFramePosition(exactly: (end * rate).rounded(.toNearestOrEven)) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let last = end > 0 ? min(file.length, limit) : file.length
+        guard last > first else { throw CocoaError(.fileReadCorruptFile) }
         duration = Double(last - first) / rate
         let step = AVAudioFrameCount(max(1, Int(rate) / 10))
         secondsPerBlock = Double(step) / rate
