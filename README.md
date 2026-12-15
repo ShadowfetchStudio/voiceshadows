@@ -52,3 +52,9 @@ For a repeatable comparison of processing modes using two synthetic voices and t
 Use `--voices` to choose other installed English macOS voices. Add `--input-gain-db -30` for quiet references or `--noise-snr-db 20` for a repeatable blend of hiss and 60 Hz hum. Combine the flags to test both. The probe reports output peaks and compares the generator's speaker embedding with the clean reference.
 
 Add `--whisper-dir` with the path to local Whisper base.en weights for separate word-edit counts on prepared references and generated speech. It reports disagreements between plain and timestamped transcriptions of the generated audio. The probe removes temporary audio on completion. These measurements help catch regressions. Judge resemblance and natural delivery by listening.
+
+## License
+
+VoiceShadows is free and open source, released under the [MIT License](LICENSE).
+
+Third-party components keep their own licenses. The speech model weights, MLX Audio and the FFmpeg binary used by the local runtime are not covered by this license; check their licenses before redistributing them.
