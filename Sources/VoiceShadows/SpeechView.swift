@@ -231,9 +231,11 @@ struct ClipsView: View {
                     }
                     .listStyle(.inset)
                     .focused($listFocused)
-                    .onAppear {
-                        if !searchFocused { listFocused = true }
-                        if let id = session.selectedClip(in: store)?.id { proxy.scrollTo(id) }
+                    .onAppear { if !searchFocused { listFocused = true } }
+                    .onChange(of: listFocused) { _, focused in
+                        if focused, let id = session.selectedClip(in: store)?.id {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
                     .onChange(of: session.clipsByLength) {
                         if let id = session.selectedClip(in: store)?.id { proxy.scrollTo(id) }

@@ -168,3 +168,46 @@ private func writeTone(_ url: URL, seconds: Double) throws {
                        to: folder.appendingPathComponent("Level-Meter-\(mode).png"))
     }
 }
+
+/// Returning from generation can put a short take below the fold in Longest First.
+@MainActor @Test func clipsShowSelectedShortTakeOnEntry() async throws {
+    let suite = "vs-sort-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let session = StudioSession(defaults: defaults)
+    session.tab = .clone
+    session.showClipInspector = true
+    session.clipsByLength = true
+    let store = WorkspaceStore(locations: .checkout(FileManager.default.temporaryDirectory), defaults: defaults)
+    for index in 1...24 {
+        store.generatedClips.append(GeneratedClip(id: UUID(), referenceId: UUID(), referenceName: "Demo",
+            scriptText: "Sample", audioFilename: "clip-\(index).wav", duration: Double(index),
+            presetLabel: "Expressive", createdAt: Date()))
+    }
+    session.selectedClipID = store.generatedClips.first?.id
+    _ = NSApplication.shared
+    let view = ContentView().environmentObject(AudioRecorder(observeDevices: false)).defaultAppStorage(defaults)
+        .environmentObject(session).environmentObject(store).environmentObject(AudioPlayer())
+    let host = NSHostingView(rootView: view)
+    let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 1160, height: 760),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.orderOut(nil); window.close() }
+    window.contentView = host
+    window.orderFrontRegardless()
+    host.layoutSubtreeIfNeeded()
+    func findList(_ view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView, table.numberOfRows == 24 { return table }
+        for child in view.subviews {
+            if let table = findList(child) { return table }
+        }
+        return nil
+    }
+    try await Task.sleep(for: .milliseconds(250))
+    session.tab = .clips
+    // The inspector changes the list's viewport during the navigation transition.
+    try await Task.sleep(for: .milliseconds(800))
+    let list = try #require(findList(host))
+    #expect(list.selectedRow == 23)
+    #expect(list.visibleRect.intersects(list.rect(ofRow: 23)))
+}
