@@ -1,13 +1,9 @@
-# Session handoff (2026-12-15, after flagship cycle 2, v1.3.0 build 5)
+# Session handoff · 2026-12-15 · VoiceShadows 1.4.0 build 6
 
-Done this cycle (details in docs/LEARNING.md "1.3.0" and DESIGN_DECISIONS.md):
-- Fixed: takes saved on quit; orphaned imports; main-thread file work; device changes (picker updates, take saved if the device disappears or the input changes); crash leftovers cleaned at launch; engine aborting at exit under `--parent-pipe`, which made every app generation fail in 1.2.1.
-- Portability: checkout layout unchanged for existing builds; other copies use `~/Library/Application Support/VoiceShadows` and the engine scripts bundled in the app. First-run Set Up Voice Engine sheet shows the Terminal command (never downloads). Engine folder can be chosen in Settings.
-- UI: menus and shortcuts, toolbar engine status and search, recording transport with dBFS meter (glass on macOS 26), clips list with inspector, Settings tabs, actionable banners, semantic colors.
-- `scripts/install.sh` (tested only with `INSTALL_DIR` in scratch), `build-app.sh --portable/--output`, `check.sh` with warnings as errors.
+The last app code change is 75abcfe. See [the illustrated review](../docs/1.4-REVIEW.md) for the coverage matrix, measurements, tradeoffs and remaining checks. See [the learning log](../docs/LEARNING.md) for regression history.
 
-State: 58 Swift tests and 19 Python checks pass, release build has 0 warnings, model smoke passes, opt-in app-pipeline generation test passes with the portable layout.
-
-Not done or not verified: see KNOWN_ISSUES 2 (needs a person at the screen) and IMPROVEMENT_BACKLOG. The lead installs into /Applications and updates the Dock after review. `dist/` was not rebuilt; it still holds the owner's 1.2.1 build.
-
-Next: start with IMPROVEMENT_BACKLOG 1–3. Run `./scripts/check.sh --model` (the model is already in `.runtime/`; never download another) and `VOICESHADOWS_TEST_RUNTIME=$PWD/.runtime swift test --filter portableLayoutGeneratesSpeech`.
+- Both the installed app and workspace bundle were rebuilt and verified with matching signatures and contents. The app uses the existing checkout, preferences and library format. Local rollback material under ignored dist includes both previous bundles, original preferences, library and runtime environment. Keep it private.
+- The composer has one pinned action. Preserve search focus, visible selection and inspector state when changing Clips. Reproduce scrolling with a real page transition and a sorted list longer than the window. Keep playback progress observations local.
+- Exercise invalid libraries, linked files and staged imports with disposable fixtures. Test engine errors through EOF and cancel during setup as well as rendering. Preserve recoverable audio on persistence errors.
+- Use the prepared local runtime. Run `VOICESHADOWS_TEST_RUNTIME="$PWD/.runtime" ./scripts/check.sh --model` and the opt-in tests in the review. No weights need downloading. The final check passed 74 Swift tests and 19 Python checks with the endurance test run separately.
+- Next priorities are a physical microphone with audible input, VoiceOver and contrast, and macOS 15 fallback checks. See KNOWN_ISSUES.md. Verify generation timing on long scripts before designing a stall timeout.

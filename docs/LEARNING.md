@@ -175,3 +175,17 @@ The full check with `--model` passed with 33 Swift tests, 18 Python checks, the 
 | Offscreen rendering for review. | `NSHostingView.cacheDisplay` in an offscreen borderless window renders layout and color, but not Liquid Glass, sidebar selection or some control bezels. A borderless window must set `isReleasedWhenClosed = false` or the test process crashes in the autorelease pool. Blocking the main run loop in that test starved a concurrent main-actor test; use `Task.sleep`. | Review glass and selection in the running app. |
 
 The launch, idle CPU and memory measurements are in `.ai-learning/PERFORMANCE_BASELINE.md`. They were unchanged within the noise of this shared Mac.
+
+## 1.4.0 native studio review
+
+The [coverage matrix, images and measurements](1.4-REVIEW.md) accompany these regressions.
+
+| Observed behavior | Fix and verification | Next useful check |
+|---|---|---|
+| A query hid a selected clip while Export and Delete still had a target. Space in Voice Editor could be lost to window focus. | Share visible selection, stop hidden playback and focus the waveform. Seven initial assertions for selection and timer rounding now pass. Exercised Space, J, K, L, Find, Escape, transcript typing and Undo on Mac. | Screen-reader traversal with Full Keyboard Access. |
+| A compact composer grew to 1,165 pt during setup. Voice status clipped beside the current checkmark. | Give guidance a minimum width and use a shorter status with detailed help. Assert both viewport dimensions. Checked 820 × 560 and 1160 × 760 in both appearances. | Repeat with Increase Contrast on the oldest supported OS. |
+| A newly rendered short clip could be selected below the viewport. The first isolated list test passed and missed the bug. | Reproduce with a real transition from composer to sorted list with inspector. The 24th row stayed offscreen even with geometry callbacks. Scroll after focus arrives. Verify the selected row intersects the actual viewport. | Recheck with keyboard search, list resizing and future macOS releases. |
+| A paused timer still ran and cursor changes invalidated all player observers. | A 100-seek test now receives 100 position changes and zero global callbacks. Pause stops the timer. Paired trim updates commit together. | Measure synchronous saves in unusually large libraries. |
+| Invalid registry locations and an import collision risked reading unintended files or losing audio. | Four regressions failed 19 assertions. Metadata validation, unique names, staging, link checks and narrowly scoped cleanup now pass. | Check concurrently edited libraries on removable storage. |
+| Startup cancellation, bad output or a late event could publish a bogus clip. | Synthetic worker exercises cancellation, retry, missing audio, save failure and 128 KiB per pipe with an unterminated final error. Verify against real generation and cancellation too. | Measure long-script stalls before choosing a watchdog interval. |
+| Engine installs had unpinned transitive packages. The installer deleted unrelated previous siblings. | Verified isolated wheel resolution, stress and stereo synthesis. Pinned versions and retained a private rollback. Verified the installer refused an unrelated folder and restored a signed copy on simulated failure. | Test clean setup with the smaller model on a second Mac. |

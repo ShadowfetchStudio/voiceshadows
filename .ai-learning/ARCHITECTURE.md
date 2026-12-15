@@ -17,3 +17,10 @@
 | Reference audio | `ReferenceAudio.swift`, `ReferenceWindow.swift` | Trimmed WAV slices, channel choice and the 18 s window suggestion. The Python engine has a matching suggestion. |
 
 See [docs/LEARNING.md](../docs/LEARNING.md) for the measurements behind each design.
+
+## Studio 1.4
+
+- The sidebar owns the engine popover. Settings and Record share AppStorage keys readingFace and readingSize. Colors follow the system appearance and accent. Waveform and clip list focus provide the media-key target. Text editing keeps the first responder.
+- The clip inspector and commands use the same query-aware selection. The list reveals the selection after focus changes, including on return from the composer with duration sorting active. Playback position is tracked separately with Observation to keep cursor changes local.
+- A RenderJob snapshots the reference, draft and settings. WorkspaceStore runs the engine, drains newline-delimited events and the diagnostic tail independently, validates the completed WAV and publishes on the main actor. A cancellation request wins until publication. Saving the registry can fail after audio is ready, in which case the take can still be exported.
+- Open validates IDs, file names, timing and managed directories. The store retains entries whose audio is unavailable. Imports stage on the destination volume. Only the production store maintains stale temporary files.

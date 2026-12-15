@@ -2,6 +2,8 @@
 
 A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
+[See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+
 ## Features
 
 - **Record** a reference with a passage to read, a microphone picker that follows devices as you plug them in, a four-second mic check and a live dBFS meter. Takes are saved even if the microphone disappears or you quit mid-take.
@@ -26,11 +28,15 @@ Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https:/
 
 `install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
 
+The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.4 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
+
+To update just the engine packages in a configured checkout, quit VoiceShadows and run `uv pip install --python .runtime/venv/bin/python --index-url https://pypi.org/simple -r runtime/requirements.txt`. This keeps existing model weights. Only select trusted engine folders. Their Python interpreter runs with your account’s permissions.
+
 Releases are source only. Model weights and the Python environment are never bundled.
 
 ## First launch and where things live
 
-If VoiceShadows can't find a working voice engine it opens **Set Up Voice Engine** (also in the Help menu, in Settings and behind the engine status in the toolbar). It explains what the engine needs, shows the exact Terminal command for this copy of the app, and has **Check Again** for when setup finishes. VoiceShadows never downloads anything itself. If you already have an engine folder made by setup, choose it with **Choose Folder…**.
+If VoiceShadows can't find a working voice engine it opens **Set Up Voice Engine** (also in the Help menu, in Settings and behind the engine status at the bottom of the sidebar). It explains what the engine needs, shows the exact Terminal command for this copy of the app, and has **Check Again** for when setup finishes. VoiceShadows never downloads anything itself. If you already have an engine folder made by setup, choose it with **Choose Folder…**.
 
 | Build | Library (recordings, transcripts, clips) | Engine |
 | --- | --- | --- |
@@ -46,6 +52,16 @@ To install the engine for a portable copy by hand:
 ```bash
 "/Applications/VoiceShadows.app/Contents/Resources/runtime/setup.sh" --runtime-dir "$HOME/Library/Application Support/VoiceShadows/Runtime"
 ```
+
+## Working in the studio
+
+**Record** uses the system font by default. Open the point-size menu above the passage to choose Serif or Rounded, or reset the typeface and size. The smaller and larger controls cover 18–40 pt. Settings → General also keeps the reading style and the System, Light or Dark appearance across launches.
+
+**Voice Editor** focuses the waveform after opening a voice. Press Space to play or pause, J or L to jump five seconds, or K to pause or resume. Tab to a timing field for precise edits. If the waveform fails, check the original file and choose Retry.
+
+**Create Speech** keeps Generate Speech and any blocking instructions visible below the editor. Use Sample asks before replacing a draft. Copy important draft text before replacing it or quitting.
+
+**Clips** shows the voice, duration, script preview, preset and date. Use the toolbar to export the selected result, or the row menu for more actions. Search hides nonmatching clips and clears a hidden selection. In the inspector, Restore Voice and Settings loads the saved script, controls and original voice with its current trim. Reuse Script keeps your current voice and controls.
 
 ## Studio tour
 
@@ -88,6 +104,22 @@ Space, J, K and L act only when you aren't typing in a text field.
 3. Match the transcript to the selection, including repeated words. A trim change preserves your text and prompts a review. Edit it, run **Transcribe on Mac** or choose **Words Match** after checking the audio.
 4. Start with Precision Enunciation. **Studio Clean** reduces rumble and trims dead air relative to the recording level to protect soft words. It gives quiet voices extra gain only when it finds a clear difference between speech and pauses. **MP3 enhancement** on Auto boosts upper frequencies only for imported MP3s. Choose Off to compare without the boost. Increase the repetition penalty above 1.50 only if syllables repeat.
 5. Compare changes using the same seed. A blank seed chooses a new value for each take and saves it with the clip. **Restore** uses the current trim and transcript of the original voice. Output can vary after editing the voice or changing the model or app version. **Clip actions → Reuse Script** keeps the current voice and controls.
+
+## Configuration and testing
+
+The signed build remembers its checkout unless built with `--portable`. The following optional overrides are intended for testing. Use absolute paths and disposable libraries.
+
+| Variable | Purpose |
+| --- | --- |
+| `VOICESHADOWS_ROOT` | Checkout root with runtime scripts and an isolated VoiceData folder |
+| `VOICESHADOWS_SUPPORT` | Alternate base for the standard per-user layout |
+| `VOICESHADOWS_RUNTIME` | Existing trusted engine folder |
+| `VOICESHADOWS_LAUNCH_TRACE` | Append local timing and menu diagnostics to a file |
+| `VOICESHADOWS_TEST_RUNTIME` | Enable real local synthesis in the portable Swift integration test |
+| `VOICESHADOWS_COMPACT=1` | Exercise 820 × 560 snapshots with a long voice name and 40 pt passage |
+| `VOICESHADOWS_SOAK_SECONDS` | Run the synthetic endurance test for 1–3,600 seconds with an explicit scratch TMPDIR |
+
+For example, run `TMPDIR="$PWD/../../scratch" VOICESHADOWS_SOAK_SECONDS=60 swift test -c release --filter studioEndurance` from the shared workspace checkout. Elsewhere, set TMPDIR to a writable scratch directory.
 
 ## Regression checks
 

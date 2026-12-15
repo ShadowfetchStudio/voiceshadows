@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0 — 2026-12-15
+
+### Studio
+
+- Read from a narrower canvas. Choose System, Serif or Rounded at 18–40 pt and keep that choice across launches.
+- See engine status in the sidebar. Use the focused waveform, larger script and transcript text, a character counter and a single pinned Generate Speech action.
+- Compare clips in a quieter list. Restore a take or reuse just the script from the inspector. Search and keyboard actions now agree on the visible selection.
+
+### Reliability
+
+- Pause the playback clock when idle and isolate position updates from library sorting. Fix minute rounding, contextual voice editing, search focus, waveform recovery and recording help.
+- Validate library records and audio locations, protect existing imports, limit stale cleanup and check the installed signature before discarding the previous app.
+- Handle cancellation during startup and late output, reject unusable renders and identify valid audio that needs recovery after a library save failure.
+- Update MLX Audio to 0.6.11 and imageio-ffmpeg to 0.8.2. Pin the full tested Python 3.12 dependency set. No model or library migration is required.
+
 ## 1.3.0 — 2026-12-15
 
 ### New

@@ -1,6 +1,6 @@
 # Improvement backlog
 
-1. Owner review in the running app: keyboard (Space/J/K/L/⌘F), glass transport, Light/Dark/Increase Contrast, VoiceOver and Full Keyboard Access (KNOWN_ISSUES 2).
+1. Check Increase Contrast, VoiceOver, reduced transparency and Full Keyboard Access with a narrator. Repeat the physical mic test with a known working signal.
 2. Hardware checks: unplug a USB mic mid-take, change the default input mid-take, quit with ⌘Q mid-take, quit during generation while watching `ps`.
 3. Install a `--portable` build on a second Mac and run the setup command from the sheet end to end.
 4. Undo for trim and transcript confirmation through `UndoManager`.
