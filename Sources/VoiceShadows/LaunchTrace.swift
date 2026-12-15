@@ -5,7 +5,7 @@ import Darwin
 /// VOICESHADOWS_LAUNCH_TRACE names a file; otherwise it does nothing.
 enum LaunchTrace {
     private static let path = ProcessInfo.processInfo.environment["VOICESHADOWS_LAUNCH_TRACE"]
-    nonisolated(unsafe) private static var marked: Set<String> = []
+    @MainActor private static var marked: Set<String> = []
 
     static func processStart() -> Date? {
         var info = kinfo_proc()
@@ -20,12 +20,24 @@ enum LaunchTrace {
         guard let path, !marked.contains(event), let start = processStart() else { return }
         marked.insert(event)
         let line = String(format: "%@ %.1f\n", event, Date().timeIntervalSince(start) * 1000)
-        if let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        } else {
-            try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
+        append(line, to: path)
+    }
+
+    // Opening a trace on a busy volume must not delay first paint or skew the
+    // next measurement. Queue in capture order and never wait for I/O on exit.
+    private static let writer = DispatchQueue(label: "VoiceShadows.launchTrace", qos: .utility)
+
+    static func append(_ text: String, to path: String) {
+        writer.async {
+            let data = Data(text.utf8)
+            let url = URL(fileURLWithPath: path)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                guard (try? handle.seekToEnd()) != nil else { return }
+                try? handle.write(contentsOf: data)
+            } else {
+                try? data.write(to: url, options: .withoutOverwriting)
+            }
         }
     }
 
@@ -47,10 +59,6 @@ enum LaunchTrace {
             }
         }
         walk(menu, "")
-        if let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(Data((lines.joined(separator: "\n") + "\n").utf8))
-            try? handle.close()
-        }
+        append(lines.joined(separator: "\n") + "\n", to: path)
     }
 }

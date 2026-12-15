@@ -53,3 +53,18 @@ import Testing
     session.reportMeasurement(for: voice, problem: nil)
     #expect(session.measuredIssue(for: voice) == nil)
 }
+
+@MainActor @Test func launchTraceAppendsInCaptureOrder() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    LaunchTrace.append("window\n", to: url.path)
+    LaunchTrace.append("library\n", to: url.path)
+    LaunchTrace.append("menu\n", to: url.path)
+    let deadline = ContinuousClock.now + .seconds(5)
+    let expected = "window\nlibrary\nmenu\n"
+    while ContinuousClock.now < deadline {
+        if (try? String(contentsOf: url, encoding: .utf8)) == expected { return }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(try String(contentsOf: url, encoding: .utf8) == expected)
+}
