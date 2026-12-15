@@ -20,6 +20,8 @@ final class StudioSession: ObservableObject {
     @Published var showEngineSetup = false
     @Published var showClipInspector = false
     @Published var clipsByLength = false
+    /// Incremented by Edit > Find to move focus to the toolbar search field.
+    @Published var searchRequests = 0
 
     private let defaults: UserDefaults
 

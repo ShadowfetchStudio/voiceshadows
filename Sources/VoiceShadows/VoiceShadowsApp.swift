@@ -91,7 +91,10 @@ struct StudioRoot: View {
                 }.foregroundStyle(.secondary)
             }
         }
-        .onChange(of: store.libraryReady || store.libraryIssue != nil) { LaunchTrace.mark("library") }
+        .onChange(of: store.libraryReady || store.libraryIssue != nil) {
+            LaunchTrace.mark("library")
+            LaunchTrace.dumpMenus()
+        }
         .task { await store.openLibrary() }
     }
 }
@@ -106,7 +109,6 @@ struct StudioCommands: Commands {
 
     var body: some Commands {
         SidebarCommands()
-        InspectorCommands()
         CommandGroup(replacing: .newItem) {
             Button("New Recording") { session.tab = .record }
                 .keyboardShortcut("n").disabled(locked)
@@ -123,12 +125,23 @@ struct StudioCommands: Commands {
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(locked || !session.canDelete(store: store))
         }
+        // Before the standard Find items so ⌘F reaches the toolbar search.
+        CommandGroup(before: .textEditing) {
+            Button("Find Voices and Clips") { session.searchRequests += 1 }
+                .keyboardShortcut("f").disabled(locked)
+        }
         CommandGroup(before: .sidebar) {
             ForEach(Array(StudioTab.allCases.enumerated()), id: \.offset) { index, page in
                 Button(page.rawValue) { session.tab = page }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                     .disabled(locked)
             }
+            Divider()
+            Button(session.showClipInspector ? "Hide Clip Details" : "Show Clip Details") {
+                session.tab = .clips
+                session.showClipInspector.toggle()
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option]).disabled(locked)
             Divider()
         }
         CommandMenu("Recording") {
@@ -170,6 +183,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("didOfferEngineSetup") private var didOfferEngineSetup = false
     @State private var drop = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationSplitView {
@@ -206,6 +220,8 @@ struct ContentView: View {
             .toolbar { toolbar }
         }
         .searchable(text: $session.query, placement: .toolbar, prompt: "Search voices and clips")
+        .searchFocused($searchFocused)
+        .onChange(of: session.searchRequests) { searchFocused = true }
         .onKeyPress(.space) {
             guard !Self.isEditingText else { return .ignored }
             return session.playPause(store: store, player: player) ? .handled : .ignored
