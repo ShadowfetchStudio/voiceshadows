@@ -14,14 +14,21 @@ final class AudioRecorder: ObservableObject {
     @Published var didClip = false
     @Published var waveformSamples: [Float] = Array(repeating: 0.04, count: 48)
     @Published var availableInputs: [AudioInputDevice] = []
-    @Published var selectedInputId: UInt32 = 0
+    @Published var selectedInputId: UInt32 = 0 {
+        didSet {
+            if selectedInputId != oldValue { checkResult = nil; permissionError = nil }
+        }
+    }
     @Published var permissionError: String?
 
     private var engine: AVAudioEngine?
-    private var outputFile: AVAudioFile?
+    @Published private(set) var checking = false
+    @Published private(set) var checkResult: InputMeter?
+    private var capture: InputCapture?
     private var currentURL: URL?
     private var timer: Timer?
-    private var startDate: Date?
+    private var lastBufferTime = ContinuousClock.now
+    private var lastFrames: Int64 = 0
 
     init() {
         refreshInputDevices()
@@ -77,168 +84,138 @@ final class AudioRecorder: ObservableObject {
             }
         }
         self.availableInputs = found
-        if !found.contains(where: { $0.id == selectedInputId }), let first = found.first {
-            selectedInputId = first.id
+        if !found.contains(where: { $0.id == selectedInputId }) {
+            let preferred = Self.defaultInput()
+            selectedInputId = found.contains { $0.id == preferred } ? preferred : found.first?.id ?? 0
         }
     }
 
-    func requestPermissionAndStart(to destinationURL: URL) {
+    private static func defaultInput() -> AudioDeviceID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id: AudioDeviceID = 0
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        return status == noErr ? id : 0
+    }
+
+    // Passing nil runs the same conversion and meter without ever opening a file.
+    func requestPermissionAndStart(to destinationURL: URL?) {
+        guard !busy else { return }
         permissionError = nil
+        checkResult = nil
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             startRecording(to: destinationURL)
         case .notDetermined:
             requesting = true
-            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+            AVCaptureDevice.requestAccess(for: .audio) { @Sendable [weak self] granted in
                 Task { @MainActor in
-                    self?.requesting = false
-                    if granted {
-                        self?.startRecording(to: destinationURL)
-                    } else {
-                        self?.permissionError = "Microphone access was denied. Enable VoiceShadows in System Settings > Privacy & Security > Microphone."
-                    }
+                    guard let self, self.requesting else { return }
+                    self.requesting = false
+                    if granted { self.startRecording(to: destinationURL) }
+                    else { self.permissionError = Self.permissionMessage }
                 }
             }
         default:
-            permissionError = "Microphone access is disabled. Enable VoiceShadows in System Settings > Privacy & Security > Microphone."
+            permissionError = Self.permissionMessage
         }
     }
 
-    private func startRecording(to destinationURL: URL) {
-        stopRecording()
+    private static let permissionMessage = "Enable VoiceShadows in System Settings > Privacy & Security > Microphone."
+
+    private func startRecording(to destinationURL: URL?) {
+        guard !AVAudioApplication.shared.isInputMuted else {
+            permissionError = "VoiceShadows is muted. Unmute the microphone and try again."
+            return
+        }
         let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-
-        if selectedInputId != 0, let audioUnit = inputNode.audioUnit {
-            var deviceId = selectedInputId
-            AudioUnitSetProperty(
-                audioUnit,
-                kAudioOutputUnitProperty_CurrentDevice,
-                kAudioUnitScope_Global,
-                0,
-                &deviceId,
-                UInt32(MemoryLayout<AudioDeviceID>.size)
-            )
-        }
-
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            permissionError = "No active audio input stream found. Check your selected microphone."
-            return
-        }
-
-        let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 48_000,
-            channels: 1,
-            interleaved: false
-        )!
-
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            permissionError = "Unable to initialize 48 kHz studio audio converter."
-            return
-        }
-
-        let wavSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: 48_000.0,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 24,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
-
-        do {
-            let file = try AVAudioFile(forWriting: destinationURL, settings: wavSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
-            self.outputFile = file
-            self.currentURL = destinationURL
-            self.peakDb = -60
-            self.currentLevelDb = -60
-            self.didClip = false
-            self.elapsedSeconds = 0
-            self.waveformSamples = Array(repeating: 0.04, count: 48)
-
-            inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
-                guard let self else { return }
-                let ratio = targetFormat.sampleRate / inputFormat.sampleRate
-                let outFrames = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-                guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrames) else { return }
-
-                var error: NSError?
-                var didSupply = false
-                converter.convert(to: converted, error: &error) { _, outStatus in
-                    if didSupply {
-                        outStatus.pointee = .noDataNow
-                        return nil
-                    }
-                    didSupply = true
-                    outStatus.pointee = .haveData
-                    return buffer
-                }
-
-                guard error == nil, converted.frameLength > 0, let channelData = converted.floatChannelData?[0] else {
-                    return
-                }
-
-                do {
-                    try file.write(from: converted)
-                } catch {
-                    return
-                }
-
-                let count = Int(converted.frameLength)
-                var sumSq: Float = 0
-                var maxAbs: Float = 0
-                for i in 0..<count {
-                    let v = abs(channelData[i])
-                    sumSq += v * v
-                    if v > maxAbs { maxAbs = v }
-                }
-                let rms = sqrt(sumSq / Float(max(count, 1)))
-                let rmsDb = rms > 1e-6 ? 20 * log10(rms) : -60
-                let curPeakDb = maxAbs > 1e-6 ? 20 * log10(maxAbs) : -60
-                let normalizedBar = max(0.04, min(1.0, (rmsDb + 54) / 48))
-
-                Task { @MainActor in
-                    self.currentLevelDb = rmsDb
-                    if curPeakDb > self.peakDb { self.peakDb = curPeakDb }
-                    if maxAbs >= 0.99 { self.didClip = true }
-                    self.waveformSamples.removeFirst()
-                    self.waveformSamples.append(normalizedBar)
-                }
+        let input = engine.inputNode
+        if selectedInputId != 0 && selectedInputId != Self.defaultInput() {
+            var device = selectedInputId
+            guard let unit = input.audioUnit,
+                  AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                       &device, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+                permissionError = "Could not select that microphone. Refresh the input list and try again."
+                return
             }
+        }
+        let format = input.outputFormat(forBus: 0)
+        do {
+            let capture = try InputCapture(format: format, destination: destinationURL)
+            self.engine = engine
+            self.capture = capture
+            currentURL = destinationURL
+            checking = destinationURL == nil
+            peakDb = -96
+            currentLevelDb = -96
+            didClip = false
+            elapsedSeconds = 0
+            lastFrames = 0
+            waveformSamples = Array(repeating: 0.04, count: 48)
 
+            // A closure inheriting MainActor isolation traps on the first live input buffer.
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
+                capture.consume(buffer)
+            }
             engine.prepare()
             try engine.start()
-            self.engine = engine
-            self.isRecording = true
-            self.startDate = Date()
-            self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, let start = self.startDate else { return }
-                    self.elapsedSeconds = Date().timeIntervalSince(start)
-                }
+            isRecording = true
+            lastBufferTime = .now
+            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.updateMeter() }
             }
         } catch {
-            permissionError = "Failed to start recording: \(error.localizedDescription)"
             stopRecording()
+            permissionError = "Failed to start recording. " + error.localizedDescription
+        }
+    }
+
+    private func updateMeter() {
+        guard let capture else { return }
+        let meter = capture.meter()
+        if meter.frames != lastFrames {
+            lastFrames = meter.frames
+            lastBufferTime = .now
+            elapsedSeconds = meter.seconds
+            currentLevelDb = meter.rmsDb
+            peakDb = meter.peakDb
+            didClip = meter.clipped
+            waveformSamples.removeFirst()
+            waveformSamples.append(max(0.04, min(1, (meter.rmsDb + 54) / 48)))
+        }
+        if meter.error != nil || (checking && meter.seconds >= 4) {
+            stopRecording()
+        } else if lastBufferTime.duration(to: .now) > .seconds(2) {
+            stopRecording()
+            permissionError = "Microphone signal interrupted. Check the device and try again."
         }
     }
 
     @discardableResult
     func stopRecording() -> URL? {
+        requesting = false
         timer?.invalidate()
         timer = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
-        outputFile = nil
+        let final = capture?.finish()
+        capture = nil
         isRecording = false
-        let finishedURL = currentURL
+        let url = currentURL
         currentURL = nil
-        return finishedURL
+        defer { checking = false }
+        guard let final else { return nil }
+        elapsedSeconds = final.seconds
+        currentLevelDb = -96
+        waveformSamples = Array(repeating: 0.04, count: 48)
+        if checking { checkResult = final }
+        if let error = final.error { permissionError = error; return nil }
+        guard final.frames > 0 else { permissionError = final.advice; return nil }
+        return url
     }
+
 }
 
 @MainActor

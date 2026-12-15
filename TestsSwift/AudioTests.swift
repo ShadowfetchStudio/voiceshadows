@@ -54,7 +54,9 @@ import Testing
     defer { try? FileManager.default.removeItem(at: url) }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 2)!
     do {
-        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let file = try AVAudioFile(forWriting: url, settings: settings)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000)!
         buffer.frameLength = buffer.frameCapacity
         for i in 0..<48000 {

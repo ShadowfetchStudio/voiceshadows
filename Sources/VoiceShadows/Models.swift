@@ -195,6 +195,9 @@ extension VoiceReference {
 
     var guidance: String? {
         if !isDurationValid { return "Select 3–45 seconds of speech." }
+        if channels == 1 && peakDb < -54 {
+            return "Signal too quiet. Run Check Mic and record again, or import a clearer recording."
+        }
         if !hasTranscript { return "Add a transcript for the selected audio." }
         if transcript.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > 2500 {
             return "Shorten the transcript to 2,500 characters."

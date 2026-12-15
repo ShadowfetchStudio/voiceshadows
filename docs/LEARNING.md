@@ -31,3 +31,9 @@ Seven Swift tests, Python stress checks, release build and model test passed. Th
 A traceback showed MLX Audio calling Transformers AutoTokenizer for a Qwen3-TTS Base model. Transformers 5.27.1 had no matching config entry and fell back to an untyped class. The engine now verifies the checkpoint type and registers a tokenizer metadata config only if missing. MLX still loads the weights, and tokenizer_config.json still selects the text tokenizer. No logs are filtered and no downloaded files are edited.
 
 The new warning assertion failed before the change and passed afterward. The tokenizer vocabulary and test token IDs matched. With the same local bf16 checkpoint, fixed seed and synthetic input, the pre- and post-fix WAV files were byte-identical. The full model check passed. Recheck the native mapping on dependency updates and run the same test on the 8-bit checkpoint.
+
+### Input capture
+
+The signed 1.1.0 app exited on the first USB callback twice. The second run exited with status 133, and both WAVs had headers but zero data frames. The new sendable tap forwards buffers to a synchronized recorder. Only meter snapshots reach the main actor. A same-rate conversion test also exposed a loss of 704 frames in four seconds. Native format buffers now bypass resampling and the short stereo tail is tested separately.
+
+The same input completed a memory-only four-second check and the normal Record → Stop & Save path. The latter wrote 297,600 mono 24-bit frames at 48 kHz. This device initially supplied digital silence despite an unmuted OS input. The editor now flags that take and disables generation. Synthetic input tests cover 44.1 kHz conversion, 48 kHz direct input, stereo tails, clipping, silence, file finalization and late callbacks. The full check passed with 11 Swift tests. Continue checking hardware signal separately from valid file formatting.

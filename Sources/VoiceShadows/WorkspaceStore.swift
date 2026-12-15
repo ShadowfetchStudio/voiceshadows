@@ -128,6 +128,11 @@ final class WorkspaceStore: ObservableObject {
             references.insert(ref, at: 0)
             selectedReferenceId = ref.id
             saveLibrary()
+            if analysis.peakDb < -54 {
+                errorBanner = "The take was saved but is too quiet to use. Check the microphone connection, mute and input level."
+                statusBanner = nil
+                return
+            }
             statusBanner = "Saved studio take (\(String(format: "%.1f", analysis.duration))s, peak \(String(format: "%.1f", analysis.peakDb)) dBFS)."
         } catch {
             errorBanner = "Could not inspect recording: \(error.localizedDescription)"

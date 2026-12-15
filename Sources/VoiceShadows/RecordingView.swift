@@ -66,6 +66,10 @@ struct RecordingView: View {
             Divider()
             deck.padding(.horizontal, 30).padding(.vertical, 20).frame(maxWidth: 940)
         }
+        .onDisappear {
+            if recorder.requesting { recorder.stopRecording() }
+            else if recorder.isRecording { record() }
+        }
     }
 
     private var deck: some View {
@@ -79,13 +83,21 @@ struct RecordingView: View {
                 Button("Refresh inputs", systemImage: "arrow.clockwise") { recorder.refreshInputDevices() }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(recorder.busy)
                 Spacer()
-                Text("48 kHz  ·  24-bit  ·  Mono").foregroundStyle(.secondary).font(.callout)
+                ViewThatFits(in: .horizontal) {
+                    Text("48 kHz  ·  24-bit  ·  Mono")
+                    Text("48 kHz")
+                }.foregroundStyle(.secondary).font(.callout)
+                Button("Check Mic", systemImage: "waveform.badge.mic") {
+                    player.stop()
+                    recorder.requestPermissionAndStart(to: nil)
+                }.disabled(recorder.busy)
+                    .help("Check four seconds of live levels without saving any audio.")
             }
             HStack(spacing: 20) {
                 VStack(alignment: .leading) {
                     Text(String(format: "%02d:%04.1f", Int(recorder.elapsedSeconds) / 60, recorder.elapsedSeconds.truncatingRemainder(dividingBy: 60)))
                         .font(.system(size: 28, weight: .medium, design: .rounded)).monospacedDigit()
-                    Text(recorder.isRecording ? "Recording" : "Aim for 12–25 sec").foregroundStyle(.secondary).font(.caption)
+                    Text(recorder.checking ? "Checking input" : recorder.isRecording ? "Recording" : "Aim for 12–25 sec").foregroundStyle(.secondary).font(.caption)
                 }
                 Canvas { context, bounds in
                     let step = bounds.width / CGFloat(recorder.waveformSamples.count)
@@ -100,12 +112,23 @@ struct RecordingView: View {
                         .monospacedDigit().foregroundStyle(recorder.didClip ? Color.red : .secondary)
                 }
                 Button(action: record) {
-                    Label(recorder.isRecording ? "Stop & Save" : "Record", systemImage: recorder.isRecording ? "stop.fill" : "record.circle")
+                    Label(recorder.checking ? "End Check" : recorder.isRecording ? "Stop & Save" : "Record", systemImage: recorder.isRecording ? "stop.fill" : "record.circle")
                         .font(.headline).frame(minWidth: 108).padding(.vertical, 5)
                 }.primaryControl().tint(.red).controlSize(.large).buttonBorderShape(.capsule)
-                    .keyboardShortcut("r").disabled(recorder.requesting || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut("r").disabled(recorder.requesting || (!recorder.isRecording && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
-            if let error = recorder.permissionError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            if let error = recorder.permissionError {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            } else if recorder.requesting {
+                Text("Waiting for microphone permission…")
+            } else if recorder.checking {
+                Text("Speak at your normal volume for four seconds. No audio is saved.")
+            } else if let result = recorder.checkResult {
+                Label(String(format: "%.1f s  ·  Peak %.1f dBFS  ·  %@", result.seconds, result.peakDb, result.advice),
+                      systemImage: result.clipped ? "exclamationmark.triangle" : "waveform")
+                    .foregroundStyle(result.clipped ? Color.orange : .secondary)
+                    .font(.callout)
+            }
         }
     }
 
