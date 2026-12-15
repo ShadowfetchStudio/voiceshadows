@@ -216,3 +216,9 @@ A missing WAV followed by a valid one hid the first error. Two assertions failed
 ## 1.6 · Final presentation pass
 
 The live import success banner still told the user to transcribe after the words were already present. Move that prompt into the empty transcript field. Keep review actions on the same line where possible and let the sentence wrap in compact windows. Both standard and compact snapshots now include a mismatch between trim and reviewed bounds. Check the actual window too, since offscreen captures omit some native materials. The physical TONOR four-second check again measured ≤ −96 dBFS. No recording was saved. Check hardware mute or reconnect the microphone before evaluating speech or resemblance.
+
+## 1.7 · Validate renders before success
+
+Three synthetic cases failed six assertions on c34e305. A worker that ignored termination continued for 4.329 s until it exited by itself. After Cancel, give the launched process two seconds to stop normally, then check the same running Process before escalating. The repeat took 2.088 s. Ten focused lifecycle tests passed in 4.306 s. A descendant holding an inherited pipe is still a separate risk. A quiet model is not proof of failure, so never stop a healthy render on elapsed time alone.
+
+The previous bridge accepted a silent file with positive duration and displayed completion before the worker exited. Inspect the existing analysis result for signal, channel count and sample rate. Keep final progress below 100% until publication. No additional audio pass or model change.

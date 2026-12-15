@@ -192,3 +192,57 @@ import Testing
     #expect(store.errorBanner?.contains("changed") == true)
     if store.isGenerating { try await fixture.wait { !store.isGenerating } }
 }
+
+@MainActor @Test func cancellationEscalatesOnlyForStuckWorker() async throws {
+    let fixture = try await GenerationFixture(worker: """
+        trap '' TERM
+        echo '{"type":"progress","message":"Ready"}'
+        i=0
+        while [ "$i" -lt 40 ]; do sleep 0.1; i=$((i+1)); done
+        """)
+    defer { fixture.cleanUp() }
+    let store = fixture.store
+    fixture.start()
+    try await fixture.wait { store.generationMessage == "Ready" }
+    let started = ContinuousClock.now
+    store.cancelGeneration()
+    try await fixture.wait { !store.isGenerating }
+    let elapsed = ContinuousClock.now - started
+    print("Stubborn worker cancellation", elapsed)
+    #expect(elapsed < .seconds(3.5))
+    try fixture.checkNoClip()
+    #expect(store.statusBanner?.contains("cancelled") == true)
+}
+
+@MainActor @Test func silenceCannotBecomeSuccessfulTake() async throws {
+    let fixture = try await GenerationFixture(worker: #"cp "$reference.silent.wav" "$output""#)
+    defer { fixture.cleanUp() }
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000))
+    buffer.frameLength = buffer.frameCapacity
+    let samples = try #require(buffer.floatChannelData?[0])
+    samples.update(repeating: 0, count: 48000)
+    try AVAudioFile(forWriting: fixture.source.appendingPathExtension("silent.wav"), settings: format.settings).write(from: buffer)
+    fixture.start()
+    try await fixture.wait { !fixture.store.isGenerating }
+    try fixture.checkNoClip()
+    #expect(fixture.store.errorBanner?.contains("silent") == true)
+}
+
+@MainActor @Test func progressWaitsForValidation() async throws {
+    let fixture = try await GenerationFixture(worker: """
+        echo '{"type":"progress","message":"Voice clone ready.","completed":1,"total":1}'
+        i=0
+        while [ ! -e "$reference.go" ] && [ "$i" -lt 60 ]; do sleep 0.05; i=$((i+1)); done
+        exit 1
+        """)
+    defer { fixture.cleanUp() }
+    let store = fixture.store
+    fixture.start()
+    try await fixture.wait { store.generationMessage != "Starting the voice engine…" }
+    #expect(store.generationProgress < 1)
+    #expect(store.generationMessage != "Voice clone ready.")
+    try Data().write(to: fixture.source.appendingPathExtension("go"))
+    try await fixture.wait { !store.isGenerating }
+    try fixture.checkNoClip()
+}

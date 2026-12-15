@@ -96,7 +96,9 @@ final class WorkspaceStore: ObservableObject {
 
     private var managesTemporaryFiles = false
     private var activeProcess: Process?
-    private var cancellationRequested = false
+    @Published private(set) var cancellationRequested = false
+    @Published private(set) var lastProgressAt: Date?
+    private var cancellationDeadline: Task<Void, Never>?
     private var lastRequest: (script: String, settings: SynthesisSettings, voice: VoiceReference)?
     private static let unsavedTake = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
     private var pendingEdit: Task<Void, Never>?
@@ -630,7 +632,8 @@ final class WorkspaceStore: ObservableObject {
         cancellationRequested = false
         isGenerating = true
         generationStartedAt = Date()
-        generationProgress = 0.02
+        lastProgressAt = generationStartedAt
+        generationProgress = 0
         generationMessage = "Starting the voice engine…"
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("voiceshadows-\(UUID().uuidString)", isDirectory: true)
@@ -704,7 +707,7 @@ final class WorkspaceStore: ObservableObject {
                 try process.run()
                 await MainActor.run {
                     self.activeProcess = process
-                    if self.cancellationRequested && process.isRunning { process.terminate() }
+                    if self.cancellationRequested { self.stopWorker(process) }
                 }
                 // Drain both pipes concurrently so verbose model logs cannot stall generation.
                 let diagnostics = Task.detached { Self.diagnosticTail(launched.diagnostics) }
@@ -714,18 +717,23 @@ final class WorkspaceStore: ObservableObject {
                 try? FileManager.default.removeItem(at: tempDir)
 
                 let exitCode = process.terminationStatus
-                let duration = exitCode == 0 && lastError == nil && Self.isAvailableAudio(outputURL)
-                    ? try? Self.analyzeWAV(at: outputURL).duration : nil
+                let analysis = exitCode == 0 && lastError == nil && Self.isAvailableAudio(outputURL)
+                    ? try? Self.analyzeWAV(at: outputURL) : nil
                 await MainActor.run {
+                    let cancelled = self.cancellationRequested
                     self.finishGeneration()
-                    if self.cancellationRequested || exitCode == 130 || exitCode == 15 {
+                    if cancelled || exitCode == 130 || exitCode == 15 {
                         _ = unlink(outputURL.path)
                         self.reportCancellation()
-                    } else if let dur = duration, dur.isFinite, dur > 0 {
-                        self.publish(job, duration: dur)
+                    } else if let analysis, analysis.duration.isFinite, analysis.duration > 0,
+                              analysis.peakDb > -96, analysis.channels == 1, analysis.sampleRate == 48000 {
+                        self.publish(job, duration: analysis.duration)
                     } else {
                         _ = unlink(outputURL.path)
-                        let message = lastError ?? (exitCode == 0 ? "The engine didn’t return playable audio. Try again." : nil)
+                        let reason = analysis?.peakDb == -96
+                            ? "The take was silent. Check the reference and try a different seed."
+                            : "The engine didn’t return playable 48 kHz mono audio. Try again."
+                        let message = lastError ?? (exitCode == 0 ? reason : nil)
                         let failure = Self.generationFailure(engineMessage: message, diagnostics: errText, exitCode: exitCode)
                         self.lastGenerationFailure = failure.message
                         self.errorBanner = failure.message
@@ -735,8 +743,9 @@ final class WorkspaceStore: ObservableObject {
             } catch {
                 try? FileManager.default.removeItem(at: tempDir)
                 await MainActor.run {
+                    let cancelled = self.cancellationRequested
                     self.finishGeneration()
-                    if self.cancellationRequested {
+                    if cancelled {
                         self.reportCancellation()
                         return
                     }
@@ -818,11 +827,12 @@ final class WorkspaceStore: ObservableObject {
             let completed = event["completed"] as? Int ?? 0
             let total = max(event["total"] as? Int ?? 1, 1)
             let message = event["message"] as? String ?? "Synthesizing…"
-            let fraction = max(0.05, min(1.0, Double(completed) / Double(total)))
+            let fraction = max(0, min(0.99, Double(completed) / Double(total)))
             await MainActor.run {
                 guard !self.cancellationRequested else { return }
-                self.generationProgress = fraction
-                self.generationMessage = message
+                self.lastProgressAt = Date()
+                self.generationProgress = max(self.generationProgress, fraction)
+                self.generationMessage = completed >= total ? "Checking the generated audio…" : message
             }
         default: break
         }
@@ -845,7 +855,11 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func finishGeneration() {
+        cancellationDeadline?.cancel()
+        cancellationDeadline = nil
         activeProcess = nil
+        lastProgressAt = nil
+        cancellationRequested = false
         isGenerating = false
         generationStartedAt = nil
     }
@@ -860,7 +874,23 @@ final class WorkspaceStore: ObservableObject {
         guard isGenerating, !cancellationRequested else { return }
         cancellationRequested = true
         generationMessage = "Cancelling…"
-        if let activeProcess, activeProcess.isRunning { activeProcess.terminate() }
+        if let activeProcess { stopWorker(activeProcess) }
+    }
+
+    // A model call can delay Python's signal handler. Only escalate a user
+    // cancellation, and only while this exact launched child is still active.
+    private func stopWorker(_ worker: Process) {
+        guard worker.isRunning else { return }
+        worker.terminate()
+        cancellationDeadline = Task { [weak self, weak worker] in
+            do { try await Task.sleep(for: .seconds(2)) }
+            catch { return }
+            guard let self, let worker, self.cancellationRequested,
+                  self.activeProcess === worker, worker.isRunning, worker.processIdentifier > 0 else { return }
+            if Darwin.kill(worker.processIdentifier, SIGKILL) != 0 && errno != ESRCH {
+                self.generationMessage = "Couldn’t stop the engine. Waiting for it to exit…"
+            }
+        }
     }
 
     func retryLastGeneration() {
