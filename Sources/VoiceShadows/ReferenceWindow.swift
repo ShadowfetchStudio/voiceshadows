@@ -11,6 +11,7 @@ struct ReferenceWindow {
     let blocks: [Block]
     let secondsPerBlock: Double
     let duration: Double
+    private let peak: Float
 
     init(url: URL, start: Double = 0, end: Double = 0) throws {
         let file = try AVAudioFile(forReading: url)
@@ -27,18 +28,24 @@ struct ReferenceWindow {
         }
         file.framePosition = first
         var readings = [Block]()
-        while file.framePosition + AVAudioFramePosition(step) <= last {
+        var peak: Float = 0
+        while file.framePosition < last {
             try Task.checkCancellation()
-            try file.read(into: buffer, frameCount: step)
-            guard buffer.frameLength == step else { throw CocoaError(.fileReadCorruptFile) }
+            let count = AVAudioFrameCount(min(AVAudioFramePosition(step), last - file.framePosition))
+            try file.read(into: buffer, frameCount: count)
+            guard buffer.frameLength == count else { throw CocoaError(.fileReadCorruptFile) }
             var mix = ReferenceMix(channels: Int(format.channelCount))
             try mix.measure(buffer)
-            readings.append(Block(db: 10 * log10(max(1e-6, mix.loudestPower)), peak: mix.peak))
+            peak = max(peak, mix.peak)
+            // Rank complete blocks, but measure clipping through the last sample.
+            if count == step {
+                readings.append(Block(db: 10 * log10(max(1e-6, mix.loudestPower)), peak: mix.peak))
+            }
         }
+        self.peak = peak
         blocks = readings
     }
 
-    private var peak: Float { blocks.map(\.peak).max() ?? 0 }
     var peakDb: Double { max(-96, 20 * log10(Double(peak))) }
     var clipped: Bool { peak >= 0.99 }
     var signalMissing: Bool { peak < 0.002 }

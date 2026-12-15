@@ -127,3 +127,19 @@ func stereoMicrophoneRetainsAudioWithQuietOrOppositeLeftChannel(scale: Double) t
     let meter = capture.finish()
     #expect(abs(meter.peakDb + 12.04) < 0.25, "Peak \(meter.peakDb)")
 }
+
+@Test func micCheckFlagsLevelProblemsWithoutInventingASignal() {
+    let empty = InputMeter()
+    #expect(empty.needsAttention)
+    #expect(!empty.digitalSilence)
+    let muted = InputMeter(frames: 192000)
+    #expect(muted.needsAttention)
+    #expect(muted.digitalSilence)
+    #expect(muted.peakLabel.contains("≤"))
+    for peak: Float in [-57, -35, -1, 0] {
+        #expect(InputMeter(frames: 192000, peakDb: peak, hasSignal: true).needsAttention)
+    }
+    let normal = InputMeter(frames: 192000, peakDb: -10, hasSignal: true)
+    #expect(!normal.needsAttention)
+    #expect(normal.peakLabel.contains("-10"))
+}

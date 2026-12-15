@@ -11,6 +11,12 @@ struct RecordingView: View {
     @State private var useCustom = false
     private var text: String { useCustom ? custom : passage.text }
 
+    private var timerCaption: String {
+        if recorder.checking { return "Checking input" }
+        if recorder.isRecording { return "Recording" }
+        return recorder.checkResult == nil ? "Aim for 12–25 sec" : "Mic check"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -97,7 +103,7 @@ struct RecordingView: View {
                 VStack(alignment: .leading) {
                     Text(String(format: "%02d:%04.1f", Int(recorder.elapsedSeconds) / 60, recorder.elapsedSeconds.truncatingRemainder(dividingBy: 60)))
                         .font(.system(size: 28, weight: .medium, design: .rounded)).monospacedDigit()
-                    Text(recorder.checking ? "Checking input" : recorder.isRecording ? "Recording" : "Aim for 12–25 sec").foregroundStyle(.secondary).font(.caption)
+                    Text(timerCaption).foregroundStyle(.secondary).font(.caption)
                 }
                 Canvas { context, bounds in
                     let step = bounds.width / CGFloat(recorder.waveformSamples.count)
@@ -124,10 +130,17 @@ struct RecordingView: View {
             } else if recorder.checking {
                 Text("Speak at your normal volume for four seconds. No audio is saved.")
             } else if let result = recorder.checkResult {
-                Label(String(format: "%.1f s  ·  Peak %.1f dBFS  ·  %@", result.seconds, result.peakDb, result.advice),
-                      systemImage: result.clipped || result.digitalSilence ? "exclamationmark.triangle" : "waveform")
-                    .foregroundStyle(result.clipped || result.digitalSilence ? Color.orange : .secondary)
-                    .font(.callout)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: result.needsAttention ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(result.needsAttention ? Color.orange : .green)
+                    Text(result.peakLabel).fontWeight(.semibold).monospacedDigit().fixedSize()
+                    Text(result.advice).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.callout).padding(12)
+                .background((result.needsAttention ? Color.orange : Color.green).opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .combine)
             }
         }
     }

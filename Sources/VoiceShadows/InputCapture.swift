@@ -9,6 +9,10 @@ struct InputMeter: Sendable {
     var hasSignal = false
     var digitalSilence: Bool { frames > 0 && !hasSignal }
 
+    var needsAttention: Bool { error != nil || !hasSignal || peakDb < -24 || peakDb > -3 }
+    var peakLabel: String {
+        peakDb <= -96 ? "Peak ≤ −96 dBFS" : String(format: "Peak %.1f dBFS", peakDb)
+    }
     var seconds: Double { Double(frames) / InputCapture.rate }
     var clipped: Bool { peakDb >= 20 * log10(Float(0.99)) }
     var advice: String {

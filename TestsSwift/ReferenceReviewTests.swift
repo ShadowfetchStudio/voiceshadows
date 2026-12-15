@@ -67,3 +67,22 @@ import Testing
     #expect(!normal.signalMissing && !normal.clipped)
     #expect(abs(normal.peakDb + 12.04) < 0.1)
 }
+
+@Test func selectedPeakIncludesThePartialBlockAtTheEnd() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let rate = 24000
+    let length = 3 * rate + 1300
+    let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(length))!
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try #require(buffer.floatChannelData?[0])
+        samples.update(repeating: 0.1, count: length)
+        samples[length - 1] = -1
+        try file.write(from: buffer)
+    }
+    #expect(try !ReferenceWindow(url: url, end: 3).clipped)
+    #expect(try ReferenceWindow(url: url).clipped)
+}

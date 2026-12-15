@@ -79,3 +79,7 @@ A malformed snapshot used to look like a new library and could be overwritten. S
 An independent four-second AVCapture session received 192,000 valid 16-bit samples, all zero, from the same single-channel USB device. Check Mic now distinguishes all-zero frames from a low nonzero signal. The app never changes system mute or gain.
 
 Stricter synthetic tests exposed 25–144 missing frames after resampling at 16, 24, 44.1 and 96 kHz and a silent right-only stereo microphone. The converter now drains at stop and chooses a fallback channel once signal arrives. Across five input rates including 48 kHz, final duration was within one frame of the expected count. Right-only, inverted and matching stereo tests passed after an initial silent buffer. The full suite passed with 23 Swift tests. Next, verify on a USB interface with two physical inputs and a live nonzero signal.
+
+### Final meter review
+
+A clipped sample at the end of a trim shorter than a full 100 ms analysis block could go unreported. The regression failed on the earlier reader. The editor now includes partial blocks in peak measurement and still ranks only full blocks for the 18-second suggestion. Check Mic distinguishes the meter floor from a measured nonzero level and gives quieter or overloaded inputs a higher-contrast warning. The focused tests and the full check passed with 25 Swift tests. Verify a healthy live level on a second input and watch the badge while changing gain.
