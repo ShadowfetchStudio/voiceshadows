@@ -7,3 +7,7 @@
 - **Copying `/bin/sleep` to fake a running app.** The copy is killed on launch (platform binary outside its path). Compile a tiny C program instead.
 - **`TextEditingCommands()` plus a custom ⌘F.** Would add a second Find item; the default menu already routes text find. Put the custom Find before `.textEditing` and verify with the menu dump.
 - For earlier failures, such as a fixed −42 dBFS trim, the first quiet-gain attempt and forced greedy Whisper timestamps, see [docs/LEARNING.md](../docs/LEARNING.md).
+
+## 1.7 · 2026-12-15
+
+A termination request alone left a stubborn fixture running for 4.329 seconds. Scope escalation to the current worker after explicit cancellation. [Review](../docs/1.7-REVIEW.md)

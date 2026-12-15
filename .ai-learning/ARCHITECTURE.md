@@ -28,3 +28,7 @@ See [docs/LEARNING.md](../docs/LEARNING.md) for the measurements behind each des
 ## 1.6 editor lifecycle
 
 The store keeps at most one text-save task. The first change starts a 350 ms clock. Immediate saves cancel it and serialize the latest full library atomically. Editor exit and normal termination flush outstanding work. A failed save remains actionable across transient banners. TrimHistory registers inverse selections with the window undo manager and checks the active ID. Never snapshot the whole voice for undo. Render retry intentionally snapshots the full reference to reject changed input.
+
+## 1.7 termination and publication
+
+StudioSession compares the current script with saved text. StudioAppDelegate handles native quit decisions before cancelling work or flushing the library. A render may complete while the editor has newer content. Consult shouldReveal before switching tabs. WorkspaceStore keeps the last progress date, owns the cancellation task and rechecks child identity before escalating. Worker progress stops at 99 percent until output inspection and library persistence succeed.

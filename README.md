@@ -2,7 +2,7 @@
 
 A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
-[1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+[1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
 
 ## Features
 
@@ -28,7 +28,7 @@ Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https:/
 
 `install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
 
-The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.6 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
+The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.7 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
 
 To update just the engine packages in a configured checkout, quit VoiceShadows and run `uv pip install --python .runtime/venv/bin/python --index-url https://pypi.org/simple -r runtime/requirements.txt`. This keeps existing model weights. Only select trusted engine folders. Their Python interpreter runs with your account’s permissions.
 
@@ -63,7 +63,9 @@ To install the engine for a portable copy by hand:
 
 **Review a trim.** Drag the waveform edges or type times. Use ⌘Z and ⇧⌘Z to undo and redo trims while this voice is open. After a change, choose **Restore Trim** to return to the reviewed range or **Words Match** after listening. Changing the words also marks the current range as reviewed. Editing text remains independent of undoing a trim.
 
-**Protect edits.** Voice names and transcripts update immediately and save together in short bursts. Leaving the editor or quitting normally flushes changes. If the library cannot be saved, reconnect the drive or free space and choose **Retry Save**. Keep the app open until the warning clears. Unsaved work can be lost on a crash or forced quit. The Create Speech draft is still session-only.
+**Protect edits.** Voice names and transcripts update immediately and save together in short bursts. Leaving the editor or quitting normally flushes changes. If the library cannot be saved, reconnect the drive or free space and choose **Retry Save**. Keep the app open until the warning clears. Unsaved work can be lost on a crash or forced quit. In Create Speech, press **⌘S** to save a UTF-8 text file. Normal quit offers to save a new script unless the text matches a saved take, the sample or your last export. Drafts stay in memory until you save them or generate a take. Paste a saved file’s contents to resume.
+
+**During generation.** Start the next script while a take renders. If the words have changed, the completed take goes to Clips and you stay in the editor. After 90 seconds without a progress update you can wait or cancel. Loading a model or rendering a long passage can take time. Cancel first asks the engine to stop and gives it two seconds before forcing the worker to exit. The app checks for a non-silent mono 48 kHz result before adding a take.
 
 **Compare readings.** Generate the same script more than once, select one version in Clips and choose **Next Take** (⇧⌘]). The control appears when at least two matching takes are available in the current search. It cycles in library order even when sorted by duration. It starts playback from idle, keeps a paused take paused and transfers your relative position between recordings. Different pauses or phrasing may move a word. The highlighted take is the one you export.
 

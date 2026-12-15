@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 — 2026-12-15
+
+- Save a script as plain text with ⌘S. Get a reminder before quitting with new words. Keep editing when an earlier take finishes.
+- Show elapsed time during startup, offer guidance on long waits and reserve completion for a saved result. Reject silent output.
+- Stop a worker that ignores cancellation after a two-second grace period. Keep Generating is the default when quitting during a render.
+- Show duration estimates in minutes for longer scripts. See the [engineering review](docs/1.7-REVIEW.md).
+
 ## 1.6.0 — 2026-12-15
 
 - Undo and redo trim edits in Voice Editor. Restore the range last checked against the transcript without replacing the words.

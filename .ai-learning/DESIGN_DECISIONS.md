@@ -31,3 +31,7 @@
 | Onboarding | No guidance without an engine | One-time Set Up Voice Engine sheet; just-in-time mic and speech permissions with buttons to the exact Privacy panes | Rendered PNG of the sheet |
 | Accessibility | Meter and waveform had no values; icons not hidden | Meter label/value, waveform value, hidden decorative symbols, labeled icon buttons, status never by color alone | `levelMeterDescribesItselfForVoiceOver`; VoiceOver pass still needed |
 | Motion | Animations ignored Reduce Motion | Drop overlay and Advanced scroll respect it | Code |
+
+## 1.7 · 2026-12-15
+
+Use manual UTF-8 export and a quit reminder. A late render should leave newer text in view. [Review](../docs/1.7-REVIEW.md)

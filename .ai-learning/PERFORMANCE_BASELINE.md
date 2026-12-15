@@ -55,3 +55,7 @@ Launch time and idle CPU did not regress. Memory is up about 10 MB at the median
 | 372 s stereo analysis | about 41 MB peak RSS, 0.42 s (see LEARNING.md) |
 
 Measurements depend on the machine and source. Quality numbers are in [docs/LEARNING.md](../docs/LEARNING.md).
+
+## 1.7 · 2026-12-15
+
+Two 60-second runs gave active p95 of 123.74 and 44.06 ms. Repeat under controlled load before drawing conclusions. [Review](../docs/1.7-REVIEW.md)

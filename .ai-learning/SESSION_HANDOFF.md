@@ -1,3 +1,7 @@
+# VoiceShadows 1.7.0 build 9 · 2026-12-15
+
+Start with [render recovery](../docs/1.7-REVIEW.md) and [five workflows](REVIEW-1.7.md). Retain the distinction between last progress and verified output. Protect new edits during completion. Test a real microphone signal, VoiceOver, quit under MLX load and 8-bit performance next. Prior signed bundle retained privately in dist/Rollback-1.6.0.
+
 # VoiceShadows 1.6.0 build 8 · 2026-12-15
 
 App revision fb60712. Start with [the report](../docs/1.6-REVIEW.md), [five jobs](REVIEW-1.6.md) and [learning log](../docs/LEARNING.md). Preserve the first-edit write deadline, failed-save warning, identity check on retry and range-only undo. The source release excludes user data. The previous signed archive is private under dist. No dependency or data migration. Next priorities are physical input with signal, VoiceOver, long typing sessions on a slow volume and render stall detection.

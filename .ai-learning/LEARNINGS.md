@@ -20,3 +20,7 @@
 - **Install script pattern.** Build into a temp folder, `ditto` to a staging folder on the destination volume, rename old → `.previous`, rename staging → target, verify, delete `.previous`; refuse when `pgrep -f "^$target/Contents/MacOS/"` matches unless `--force`. Identify the signing identity by the certificate's `OU=<team>`.
 - **Offscreen PNGs.** `NSHostingView` in a borderless window at (−20000, −20000), `isReleasedWhenClosed = false`, window-background color behind the root view, `performAsCurrentDrawingAppearance` around `cacheDisplay`. Good for layout and color review only.
 - **Banner with an action.** A message plus one enum-typed next step (Retry, Show in Finder, Open Privacy pane) reads better than raw errors and is testable.
+
+## 1.7 · 2026-12-15
+
+Completion requires a validated file and durable metadata. Retain independent tests for silent audio and premature progress. [Review](../docs/1.7-REVIEW.md)

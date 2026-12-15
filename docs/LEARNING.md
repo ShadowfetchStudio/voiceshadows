@@ -230,3 +230,7 @@ A successful render can arrive while the next line is being written. Only reveal
 ### 1.7 · Precision pass and repeat tests
 
 The compact synthetic preview showed room for a text label next to Use Sample. Make Save Script discoverable and show long durations in minutes. A one-word draft previously rounded to zero. Test empty, one word, minute boundary, mixed minutes, changed speed and invalid speed. Six compact checks passed, including the long-title case. All 12 focused tests passed three more times. The full suite passed 91 Swift cases and 19 Python checks plus local model synthesis. Run the optional endurance fixture separately with swift test -c release. A separate swift build -c release --build-tests attempt failed to import the executable as a testable module on this toolchain.
+
+### 1.7 · Release review
+
+Both release service runs passed, with active p95 moving from 123.74 ms amid builds to 44.06 ms on the separate repeat. Keep simultaneous model work out of comparative timing runs. The verified 1.6 rollback archive stays outside Git. See [the report](1.7-REVIEW.md) for launch traces, service test method, scores and open hardware checks.
