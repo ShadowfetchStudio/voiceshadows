@@ -100,8 +100,60 @@ def read_text(path: Path, label: str) -> str:
     return text
 
 
-def clean_reference_audio(samples, sample_rate: int):
-    """Remove DC offset, apply a gentle 75 Hz rumble high-pass filter, and normalize peak."""
+def trim_edge_silence(samples, sample_rate: int, threshold_db: float = -42.0, pad_ms: float = 65.0):
+    """Trim leading and trailing dead silence (e.g. MP3 encoder padding) while keeping natural breath pad."""
+    import numpy as np
+
+    if samples.size < int(sample_rate * 0.5):
+        return samples
+    thresh = 10.0 ** (threshold_db / 20.0)
+    win = max(1, int(sample_rate * 0.02))
+    n_frames = len(samples) // win
+    if n_frames < 4:
+        return samples
+    frames = samples[: n_frames * win].reshape(n_frames, win)
+    rms = np.sqrt(np.mean(np.square(frames), axis=1))
+    active = np.where(rms > thresh)[0]
+    if active.size == 0:
+        return samples
+    pad = int(round((pad_ms / 1000.0) * sample_rate))
+    start = max(0, int(active[0] * win) - pad)
+    end = min(len(samples), int((active[-1] + 1) * win) + pad)
+    trimmed = samples[start:end]
+    # Never trim below 3.0s if original was >= 3.0s
+    if len(trimmed) < int(sample_rate * 3.0) and len(samples) >= int(sample_rate * 3.0):
+        return samples
+    return trimmed
+
+
+def apply_high_shelf(samples, sample_rate: int, freq_hz: float = 3500.0, gain_db: float = 2.5):
+    """Gentle RBJ high-shelf filter to restore consonant presence lost in lossy MP3 encoding."""
+    import numpy as np
+    from scipy.signal import lfilter
+
+    if sample_rate <= freq_hz * 2.2 or abs(gain_db) < 0.05:
+        return samples
+    A = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * freq_hz / float(sample_rate)
+    cos_w0 = math.cos(w0)
+    sin_w0 = math.sin(w0)
+    alpha = sin_w0 / 2.0 * math.sqrt(2.0)  # S = 1.0 slope
+    two_sqrt_a_alpha = 2.0 * math.sqrt(A) * alpha
+
+    b0 = A * ((A + 1.0) + (A - 1.0) * cos_w0 + two_sqrt_a_alpha)
+    b1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cos_w0)
+    b2 = A * ((A + 1.0) + (A - 1.0) * cos_w0 - two_sqrt_a_alpha)
+    a0 = (A + 1.0) - (A - 1.0) * cos_w0 + two_sqrt_a_alpha
+    a1 = 2.0 * ((A - 1.0) - (A + 1.0) * cos_w0)
+    a2 = (A + 1.0) - (A - 1.0) * cos_w0 - two_sqrt_a_alpha
+
+    b = np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float64)
+    a = np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64)
+    return lfilter(b, a, samples.astype(np.float64)).astype(np.float32)
+
+
+def condition_reference_audio(samples, sample_rate: int, mp3_optimize: bool = False):
+    """Studio-clean reference audio: DC removal, 75 Hz de-rumble, MP3 presence restoration, silence trim, RMS leveling."""
     import numpy as np
     from scipy.signal import butter, sosfiltfilt
 
@@ -110,12 +162,106 @@ def clean_reference_audio(samples, sample_rate: int):
         sos = butter(2, 75.0 / (0.5 * sample_rate), btype="highpass", output="sos")
         samples = sosfiltfilt(sos, samples).astype(np.float32)
 
-    peak = float(np.max(np.abs(samples)))
-    if peak > 0.002:
-        target_peak = 0.891  # -1.0 dBFS
-        if peak < 0.35 or peak > 0.95:
-            samples = (samples * (target_peak / peak)).astype(np.float32)
+    # Trim dead leading/trailing silence (especially MP3 encoder padding)
+    samples = trim_edge_silence(samples, sample_rate, threshold_db=-42.0, pad_ms=65.0)
+
+    if mp3_optimize:
+        # Restore subtle consonant/sibilant presence lost in 64-192k MP3 compression
+        samples = apply_high_shelf(samples, sample_rate, freq_hz=3500.0, gain_db=2.2)
+
+    # Active-speech RMS leveling to -20 dBFS (peak-capped at -1.5 dBFS) so encoder sees consistent studio energy
+    abs_s = np.abs(samples)
+    active = samples[abs_s > 0.008]
+    rms = float(np.sqrt(np.mean(np.square(active)))) if active.size > 128 else float(np.sqrt(np.mean(np.square(samples))))
+    if rms > 1e-4:
+        target_rms = 10.0 ** (-20.0 / 20.0)  # 0.10
+        gain = min(target_rms / rms, 4.0)
+        peak_after = float(np.max(abs_s)) * gain
+        max_peak = 10.0 ** (-1.5 / 20.0)  # 0.841
+        if peak_after > max_peak:
+            gain = max_peak / max(float(np.max(abs_s)), 1e-6)
+        samples = (samples * gain).astype(np.float32)
+
+    # Smooth 15ms edge fades + clean 150ms silence boundary so trailing reference phonemes
+    # (like 's' or 't') never bleed into the first generated word.
+    fade = min(len(samples) // 4, int(sample_rate * 0.015))
+    if fade > 0:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        samples[:fade] *= ramp
+        samples[-fade:] *= ramp[::-1]
+    lead_pad = np.zeros(int(sample_rate * 0.06), dtype=np.float32)
+    tail_pad = np.zeros(int(sample_rate * 0.15), dtype=np.float32)
+    samples = np.concatenate([lead_pad, samples, tail_pad])
+
     return samples
+
+
+def master_output_chunk(samples, sample_rate: int):
+    """Broadcast-ready mastering: trim excess dead air, level active speech to -18 dBFS RMS, soft-limit at -1 dBFS."""
+    import numpy as np
+
+    samples = samples - np.mean(samples, dtype=np.float32)
+    # Trim excessive leading/trailing dead silence from generated chunk (> 80ms)
+    thresh = 10.0 ** (-44.0 / 20.0)
+    nz = np.where(np.abs(samples) > thresh)[0]
+    if nz.size > 0:
+        pad = int(sample_rate * 0.06)
+        start = max(0, int(nz[0]) - pad)
+        end = min(len(samples), int(nz[-1]) + pad)
+        if end - start > int(sample_rate * 0.15):
+            samples = samples[start:end]
+
+    active = samples[np.abs(samples) > 0.006]
+    rms = float(np.sqrt(np.mean(np.square(active)))) if active.size > 128 else float(np.sqrt(np.mean(np.square(samples))))
+    if rms > 1e-4:
+        target_rms = 10.0 ** (-18.0 / 20.0)  # 0.1259
+        gain = min(target_rms / rms, 5.0)
+        samples = (samples * gain).astype(np.float32)
+
+    # Gentle soft-knee limiter above 0.82 to prevent harsh digital clipping at -1 dBFS (0.891)
+    peak = float(np.max(np.abs(samples)))
+    if peak > 0.891:
+        samples = (0.891 * np.tanh(samples / 0.891)).astype(np.float32)
+
+    fade = min(len(samples) // 2, sample_rate // 125)
+    if fade:
+        ramp = np.linspace(0, 1, fade, dtype=np.float32)
+        samples[:fade] *= ramp
+        samples[-fade:] *= ramp[::-1]
+    return samples
+
+
+def find_best_window(path: Path, target_seconds: float = 18.0) -> tuple[float, float]:
+    """Scan a long audio file (>45s) and find the cleanest, highest-speech-continuity window."""
+    import numpy as np
+    import soundfile as sf
+
+    data, sr = sf.read(path, dtype="float32", always_2d=True)
+    mono = data.mean(axis=1, dtype=np.float32)
+    total = len(mono) / float(sr)
+    if total <= 45.0:
+        return (0.0, 0.0)
+
+    win_s = min(target_seconds, total - 1.0)
+    step = int(sr * 0.5)
+    win_len = int(sr * win_s)
+    best_score = -1e9
+    best_start = 0.0
+    # Skip first 3s if file is > 60s to avoid typical MP3 intro jingles/announcements when scanning
+    scan_start = int(sr * 3.0) if total > 60.0 else 0
+    for idx in range(scan_start, max(scan_start + 1, len(mono) - win_len), step):
+        seg = mono[idx : idx + win_len]
+        peak = float(np.max(np.abs(seg)))
+        rms = float(np.sqrt(np.mean(np.square(seg))))
+        active_ratio = float(np.mean(np.abs(seg) > 0.01))
+        clipped_penalty = 2.0 if peak >= 0.99 else 0.0
+        # Favor 55-85% speech density with healthy RMS and no clipping
+        score = rms * 10.0 + active_ratio * 2.0 - clipped_penalty
+        if score > best_score:
+            best_score = score
+            best_start = idx / float(sr)
+
+    return (round(best_start, 1), round(min(total, best_start + win_s), 1))
 
 
 def analyze_audio(path: Path) -> None:
@@ -132,10 +278,12 @@ def analyze_audio(path: Path) -> None:
     clipped = peak >= 0.99
 
     notes = []
+    suggested_start, suggested_end = (0.0, 0.0)
     if info.duration < 3.0:
         notes.append("Too short (< 3s). Aim for 12–25 seconds.")
     elif info.duration > 45.0:
-        notes.append("Longer than 45s. Set trim start/end to pick the cleanest 12–25s window.")
+        suggested_start, suggested_end = find_best_window(path, 18.0)
+        notes.append(f"Longer than 45s. Suggested clean window: {suggested_start:.1f}s – {suggested_end:.1f}s.")
     elif 10.0 <= info.duration <= 28.0:
         notes.append("Ideal reference duration for Qwen3-TTS cloning.")
 
@@ -152,6 +300,8 @@ def analyze_audio(path: Path) -> None:
         peakDb=round(peak_db, 1),
         rmsDb=round(rms_db, 1),
         clipped=clipped,
+        suggestedStart=suggested_start,
+        suggestedEnd=suggested_end,
         notes=notes,
     )
 
@@ -215,8 +365,9 @@ def synthesize(args) -> None:
         if not np.isfinite(source).all() or np.max(np.abs(source)) < 0.002:
             raise ValueError("The reference audio is too quiet to clone. Record or import a clearer sample.")
 
-        if args.clean_audio:
-            source = clean_reference_audio(source, source_rate)
+        mp3_opt = bool(args.mp3_optimize) or args.reference.suffix.lower() == ".mp3"
+        if args.clean_audio or mp3_opt:
+            source = condition_reference_audio(source, source_rate, mp3_optimize=mp3_opt)
 
         if source_rate != MODEL_SAMPLE_RATE:
             common = math.gcd(source_rate, MODEL_SAMPLE_RATE)
@@ -272,16 +423,7 @@ def synthesize(args) -> None:
                         common = math.gcd(rate, EXPORT_SAMPLE_RATE)
                         samples = resample_poly(samples, EXPORT_SAMPLE_RATE // common, rate // common).astype(np.float32)
 
-                    peak = float(np.max(np.abs(samples)))
-                    if peak > 0.89:
-                        samples *= 0.89 / peak
-
-                    fade = min(len(samples) // 2, EXPORT_SAMPLE_RATE // 125)
-                    if fade:
-                        ramp = np.linspace(0, 1, fade, dtype=np.float32)
-                        samples[:fade] *= ramp
-                        samples[-fade:] *= ramp[::-1]
-
+                    samples = master_output_chunk(samples, EXPORT_SAMPLE_RATE)
                     wav.write(samples)
                     if pause:
                         wav.write(np.zeros(round(pause * EXPORT_SAMPLE_RATE), dtype=np.float32))
@@ -297,7 +439,7 @@ def handle_cancel(_signal, _frame):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--analyze", type=Path, default=None, help="Analyze a WAV file and exit")
+    parser.add_argument("--analyze", type=Path, default=None, help="Analyze an audio file (WAV/MP3) and exit")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--transcript-file", type=Path)
     parser.add_argument("--script-file", type=Path)
@@ -306,6 +448,7 @@ def main() -> int:
     parser.add_argument("--trim-start", type=float, default=0.0)
     parser.add_argument("--trim-end", type=float, default=0.0)
     parser.add_argument("--clean-audio", action="store_true")
+    parser.add_argument("--mp3-optimize", action="store_true", help="Apply MP3 consonant presence & silence conditioning")
     parser.add_argument("--temperature", type=float, default=0.65)
     parser.add_argument("--top-p", type=float, default=0.90)
     parser.add_argument("--repetition-penalty", type=float, default=1.05)

@@ -53,7 +53,7 @@ struct VoiceShadowsApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Import WAV Reference…") {
+                Button("Import WAV / MP3 Reference…") {
                     store.presentImportWAVPanel()
                 }
                 .keyboardShortcut("i", modifiers: [.command])
@@ -122,7 +122,7 @@ struct ContentView: View {
                             Image(systemName: "waveform.badge.plus")
                                 .font(.system(size: 44))
                                 .foregroundStyle(StudioTheme.accent)
-                            Text("Drop WAV file to import as voice reference")
+                            Text("Drop WAV or MP3 file to import as voice reference")
                                 .font(.headline)
                         }
                     }
@@ -229,7 +229,7 @@ struct ContentView: View {
                     store.presentImportWAVPanel()
                     selectedTab = .inspect
                 } label: {
-                    Label("Import WAV", systemImage: "square.and.arrow.down")
+                    Label("Import Audio", systemImage: "square.and.arrow.down")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
@@ -256,7 +256,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                     Text("No voice takes yet")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("Record a researched calibration script or drag-and-drop a clean .WAV file here.")
+                    Text("Record a researched calibration script or drag-and-drop a clean .WAV or .MP3 file here.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -422,7 +422,7 @@ struct CalibrationRecordView: View {
                         store.presentImportWAVPanel()
                         selectedTab = .inspect
                     } label: {
-                        Label("Import WAV Instead…", systemImage: "waveform.badge.plus")
+                        Label("Import WAV / MP3…", systemImage: "waveform.badge.plus")
                     }
                     .buttonStyle(.bordered)
                 }
@@ -677,7 +677,7 @@ struct ReferenceInspectorView: View {
                         }
 
                         HStack(spacing: 12) {
-                            statBadge(title: "Source", value: ref.source == .recorded ? "Studio Mic" : "Imported WAV", color: StudioTheme.silver)
+                            statBadge(title: "Source", value: ref.source == .recorded ? "Studio Mic" : "Imported \(ref.originalFormat ?? "WAV")", color: ref.isMP3Source ? StudioTheme.accent : StudioTheme.silver)
                             statBadge(title: "Full Length", value: String(format: "%.1fs", ref.duration), color: StudioTheme.silver)
                             statBadge(title: "Active Segment", value: String(format: "%.1fs", ref.effectiveDuration), color: ref.isDurationIdeal ? StudioTheme.good : (ref.isDurationValid ? StudioTheme.warn : StudioTheme.accent))
                             statBadge(title: "Sample Rate", value: "\(ref.sampleRate / 1000) kHz", color: StudioTheme.silver)
@@ -893,7 +893,10 @@ struct CloneStudioView: View {
                             .buttonStyle(.plain)
                         }
                         Spacer()
-                        Toggle("Studio Clean (75 Hz Rumble Filter)", isOn: $settings.cleanAudio)
+                        Toggle("Studio Clean (75 Hz)", isOn: $settings.cleanAudio)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12))
+                        Toggle("MP3 Optimize", isOn: $settings.mp3Optimize)
                             .toggleStyle(.checkbox)
                             .font(.system(size: 12))
                     }

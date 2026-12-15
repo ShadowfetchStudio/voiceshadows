@@ -123,6 +123,7 @@ final class WorkspaceStore: ObservableObject {
                 trimStart: 0,
                 trimEnd: 0,
                 scriptTitle: script.title,
+                originalFormat: "WAV",
                 createdAt: Date()
             )
             references.insert(ref, at: 0)
@@ -136,9 +137,9 @@ final class WorkspaceStore: ObservableObject {
 
     func presentImportWAVPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Import WAV Reference for Voice Cloning"
-        panel.message = "Select one or more clean WAV recordings of your voice (12–25 seconds is ideal; longer files can be trimmed in VoiceShadows)."
-        panel.allowedContentTypes = [.wav, .aiff, .audio]
+        panel.title = "Import WAV or MP3 Reference for Voice Cloning"
+        panel.message = "Select one or more clean WAV or MP3 recordings of your voice (12–25 seconds is ideal; longer files are auto-windowed and can be trimmed in VoiceShadows)."
+        panel.allowedContentTypes = [.wav, .mp3, .aiff, .mpeg4Audio, .audio]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         if panel.runModal() == .OK {
@@ -154,18 +155,22 @@ final class WorkspaceStore: ObservableObject {
         defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
 
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let ext = sourceURL.pathExtension.lowercased()
+        let formatLabel = ext.isEmpty ? "AUDIO" : ext.uppercased()
         let destFilename = "import-\(UUID().uuidString.prefix(8).lowercased()).wav"
         let destURL = referencesDir.appendingPathComponent(destFilename)
 
         do {
-            if sourceURL.pathExtension.lowercased() == "wav" {
+            if ext == "wav" {
                 try FileManager.default.copyItem(at: sourceURL, to: destURL)
             } else {
                 try Self.convertToWAV(inputURL: sourceURL, outputURL: destURL)
             }
 
             let analysis = try Self.analyzeWAV(at: destURL)
-            let defaultTrimEnd = analysis.duration > 45.0 ? 22.0 : 0.0
+            let (defaultStart, defaultEnd) = analysis.duration > 45.0
+                ? Self.findBestWindow(at: destURL, targetSeconds: 18.0)
+                : (0.0, 0.0)
             let ref = VoiceReference(
                 id: UUID(),
                 name: baseName,
@@ -178,15 +183,19 @@ final class WorkspaceStore: ObservableObject {
                 peakDb: analysis.peakDb,
                 rmsDb: analysis.rmsDb,
                 clipped: analysis.clipped,
-                trimStart: 0,
-                trimEnd: defaultTrimEnd,
+                trimStart: defaultStart,
+                trimEnd: defaultEnd,
                 scriptTitle: nil,
+                originalFormat: formatLabel,
                 createdAt: Date()
             )
             references.insert(ref, at: 0)
             selectedReferenceId = ref.id
             saveLibrary()
-            statusBanner = "Imported \"\(baseName)\" (\(String(format: "%.1f", analysis.duration))s). Click Auto-Transcribe or enter its exact transcript."
+            let windowNote = defaultEnd > 0
+                ? " Auto-selected clean window \(String(format: "%.1f", defaultStart))s–\(String(format: "%.1f", defaultEnd))s."
+                : ""
+            statusBanner = "Imported \(formatLabel) \"\(baseName)\" (\(String(format: "%.1f", analysis.duration))s).\(windowNote) Click Auto-Transcribe or enter its exact transcript."
         } catch {
             errorBanner = "Failed to import \(sourceURL.lastPathComponent): \(error.localizedDescription)"
         }
@@ -194,14 +203,30 @@ final class WorkspaceStore: ObservableObject {
 
     func autoTranscribeSelected() {
         guard let ref = selectedReference else { return }
-        let url = audioURL(for: ref)
+        let sourceURL = audioURL(for: ref)
+        let trimStart = ref.trimStart
+        let trimEnd = ref.trimEnd
         isTranscribing = true
         errorBanner = nil
-        statusBanner = "Transcribing reference audio on-device…"
+        statusBanner = "Transcribing active audio segment on-device…"
 
         Task {
+            var tempSliceURL: URL?
+            defer {
+                if let tempSliceURL { try? FileManager.default.removeItem(at: tempSliceURL) }
+            }
             do {
-                let text = try await OnDeviceTranscriber.transcribe(url: url)
+                let transcribeURL: URL
+                if trimStart > 0 || trimEnd > 0 {
+                    let slice = FileManager.default.temporaryDirectory.appendingPathComponent("vs-transcribe-\(UUID().uuidString).wav")
+                    try Self.extractTrimmedWAV(inputURL: sourceURL, outputURL: slice, trimStart: trimStart, trimEnd: trimEnd)
+                    tempSliceURL = slice
+                    transcribeURL = slice
+                } else {
+                    transcribeURL = sourceURL
+                }
+
+                let text = try await OnDeviceTranscriber.transcribe(url: transcribeURL)
                 await MainActor.run {
                     if let idx = self.references.firstIndex(where: { $0.id == ref.id }) {
                         self.references[idx].transcript = text
@@ -315,6 +340,9 @@ final class WorkspaceStore: ObservableObject {
         ]
         if settings.cleanAudio {
             args.append("--clean-audio")
+        }
+        if settings.mp3Optimize || ref.isMP3Source {
+            args.append("--mp3-optimize")
         }
         if let seed = Int(settings.seedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
             args.append(contentsOf: ["--seed", "\(seed)"])
@@ -498,10 +526,13 @@ final class WorkspaceStore: ObservableObject {
     nonisolated static func convertToWAV(inputURL: URL, outputURL: URL) throws {
         let inputFile = try AVAudioFile(forReading: inputURL)
         let inputFormat = inputFile.processingFormat
+        let monoInputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputFormat.sampleRate, channels: 1, interleaved: false)!
         let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        guard let converter = AVAudioConverter(from: monoInputFormat, to: targetFormat) else {
             throw NSError(domain: "VoiceShadows", code: 10, userInfo: [NSLocalizedDescriptionKey: "Unsupported audio format."])
         }
+        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+
         let wavSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: 48_000.0,
@@ -513,29 +544,145 @@ final class WorkspaceStore: ObservableObject {
         ]
         let outputFile = try AVAudioFile(forWriting: outputURL, settings: wavSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
         let bufferCapacity: AVAudioFrameCount = 16_384
-        guard let inBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: bufferCapacity) else { return }
+        guard let rawBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: bufferCapacity),
+              let monoBuffer = AVAudioPCMBuffer(pcmFormat: monoInputFormat, frameCapacity: bufferCapacity) else { return }
 
-        while inputFile.framePosition < inputFile.length {
-            try inputFile.read(into: inBuffer)
-            if inBuffer.frameLength == 0 { break }
-            let ratio = targetFormat.sampleRate / inputFormat.sampleRate
-            let outCap = AVAudioFrameCount(Double(inBuffer.frameLength) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else { break }
+        let outCapacity = AVAudioFrameCount(Double(bufferCapacity) * (targetFormat.sampleRate / inputFormat.sampleRate)) + 1024
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else { return }
+
+        var reachedEOF = false
+        while true {
             var convError: NSError?
-            var supplied = false
-            converter.convert(to: outBuffer, error: &convError) { _, status in
-                if supplied {
-                    status.pointee = .noDataNow
+            let status = converter.convert(to: outBuffer, error: &convError) { _, outStatus in
+                if reachedEOF {
+                    outStatus.pointee = .endOfStream
                     return nil
                 }
-                supplied = true
-                status.pointee = .haveData
-                return inBuffer
+                if inputFile.framePosition >= inputFile.length {
+                    reachedEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                do {
+                    try inputFile.read(into: rawBuffer)
+                    let n = Int(rawBuffer.frameLength)
+                    if n == 0 {
+                        reachedEOF = true
+                        outStatus.pointee = .endOfStream
+                        return nil
+                    }
+                    // Phase-safe average stereo/multi-channel downmix to mono
+                    monoBuffer.frameLength = rawBuffer.frameLength
+                    let chCount = Int(inputFormat.channelCount)
+                    if let src = rawBuffer.floatChannelData, let dst = monoBuffer.floatChannelData?[0] {
+                        if chCount == 1 {
+                            dst.update(from: src[0], count: n)
+                        } else {
+                            let inv = 1.0 / Float(chCount)
+                            for i in 0..<n {
+                                var sum: Float = 0
+                                for c in 0..<chCount { sum += src[c][i] }
+                                dst[i] = sum * inv
+                            }
+                        }
+                    }
+                    outStatus.pointee = .haveData
+                    return monoBuffer
+                } catch {
+                    reachedEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
             }
+
             if let convError { throw convError }
             if outBuffer.frameLength > 0 {
                 try outputFile.write(from: outBuffer)
             }
+            if status == .endOfStream || status == .error {
+                break
+            }
         }
+    }
+
+    nonisolated static func extractTrimmedWAV(inputURL: URL, outputURL: URL, trimStart: Double, trimEnd: Double) throws {
+        let inputFile = try AVAudioFile(forReading: inputURL)
+        let format = inputFile.processingFormat
+        let sr = format.sampleRate
+        let startFrame = AVAudioFramePosition(max(0.0, trimStart) * sr)
+        let endFrame = trimEnd > 0 ? min(inputFile.length, AVAudioFramePosition(trimEnd * sr)) : inputFile.length
+        guard endFrame > startFrame else { return }
+
+        inputFile.framePosition = startFrame
+        let wavSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sr,
+            AVNumberOfChannelsKey: Int(format.channelCount),
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        let outFile = try AVAudioFile(forWriting: outputURL, settings: wavSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let chunk: AVAudioFrameCount = 16_384
+        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else { return }
+        while inputFile.framePosition < endFrame {
+            let remaining = AVAudioFrameCount(min(AVAudioFramePosition(chunk), endFrame - inputFile.framePosition))
+            try inputFile.read(into: buf, frameCount: remaining)
+            if buf.frameLength == 0 { break }
+            try outFile.write(from: buf)
+        }
+    }
+
+    nonisolated static func findBestWindow(at url: URL, targetSeconds: Double = 18.0) -> (Double, Double) {
+        guard let file = try? AVAudioFile(forReading: url) else { return (0, 22.0) }
+        let format = file.processingFormat
+        let sr = format.sampleRate
+        let total = Double(file.length) / max(sr, 1)
+        guard total > 45.0 else { return (0, 0) }
+
+        // Compute 0.5s frame RMS energies
+        let stepFrames = AVAudioFrameCount(max(1, Int(sr * 0.5)))
+        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: stepFrames) else { return (0, targetSeconds) }
+        var blockRMS: [Float] = []
+        var blockClipped: [Bool] = []
+        while file.framePosition < file.length {
+            let rem = AVAudioFrameCount(min(AVAudioFramePosition(stepFrames), file.length - file.framePosition))
+            guard (try? file.read(into: buf, frameCount: rem)) != nil, buf.frameLength > 0 else { break }
+            let n = Int(buf.frameLength)
+            var sumSq: Float = 0
+            var peak: Float = 0
+            if let ch0 = buf.floatChannelData?[0] {
+                for i in 0..<n {
+                    let v = abs(ch0[i])
+                    sumSq += v * v
+                    if v > peak { peak = v }
+                }
+            }
+            blockRMS.append(sqrt(sumSq / Float(max(n, 1))))
+            blockClipped.append(peak >= 0.99)
+        }
+
+        let winBlocks = max(6, Int(targetSeconds / 0.5))
+        let startBlock = total > 60.0 ? 6 : 0 // skip initial 3s intro on long files
+        guard blockRMS.count > startBlock + winBlocks else { return (0, min(total, targetSeconds)) }
+
+        var bestScore: Float = -1e9
+        var bestIdx = startBlock
+        for i in startBlock...(blockRMS.count - winBlocks) {
+            var score: Float = 0
+            for j in i..<(i + winBlocks) {
+                score += blockRMS[j] * 10.0
+                if blockRMS[j] > 0.015 { score += 1.0 }
+                if blockClipped[j] { score -= 5.0 }
+            }
+            if score > bestScore {
+                bestScore = score
+                bestIdx = i
+            }
+        }
+        let s = Double(bestIdx) * 0.5
+        let e = min(total, s + targetSeconds)
+        return ((s * 10).rounded() / 10, (e * 10).rounded() / 10)
     }
 }

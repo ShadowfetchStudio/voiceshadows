@@ -82,7 +82,12 @@ struct VoiceReference: Identifiable, Codable, Hashable {
     var trimStart: Double
     var trimEnd: Double
     var scriptTitle: String?
+    var originalFormat: String?
     var createdAt: Date
+
+    var isMP3Source: Bool {
+        (originalFormat ?? "").uppercased() == "MP3"
+    }
 
     var effectiveDuration: Double {
         let end = trimEnd > 0 ? min(trimEnd, duration) : duration
@@ -148,6 +153,7 @@ struct SynthesisSettings {
     var repetitionPenalty: Double = 1.08
     var speed: Double = 1.0
     var cleanAudio: Bool = true
+    var mp3Optimize: Bool = true
     var seedText: String = ""
 
     mutating func apply(_ preset: SynthesisPreset) {

@@ -320,7 +320,7 @@ enum OnDeviceTranscriber {
         }
 
         let request = SFSpeechURLRecognitionRequest(url: url)
-        request.shouldReportPartialResults = false
+        request.shouldReportPartialResults = true
         request.addsPunctuation = true
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
@@ -328,16 +328,52 @@ enum OnDeviceTranscriber {
 
         return try await withCheckedThrowingContinuation { continuation in
             var resumed = false
+            var committedSegments: [String] = []
+            var lastPartial = ""
+            var lastStartTime: TimeInterval = -1
+
             recognizer.recognitionTask(with: request) { result, error in
                 guard !resumed else { return }
                 if let error {
+                    // If we already captured partial speech before an end-of-speech error, return it.
+                    let combined = (committedSegments + (lastPartial.isEmpty ? [] : [lastPartial]))
+                        .joined(separator: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
                     resumed = true
-                    continuation.resume(throwing: error)
+                    if !combined.isEmpty {
+                        continuation.resume(returning: combined)
+                    } else {
+                        continuation.resume(throwing: error)
+                    }
                     return
                 }
-                if let result, result.isFinal {
-                    resumed = true
-                    continuation.resume(returning: result.bestTranscription.formattedString)
+                if let result {
+                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let firstTimestamp = result.bestTranscription.segments.first?.timestamp ?? -1
+
+                    // Detect when Apple Speech resets its utterance buffer after a long pause (>1.5s):
+                    // Apple Speech populates non-zero timestamps on finalized hypotheses and resets back to 0.00 on new utterances.
+                    if !lastPartial.isEmpty, !text.isEmpty {
+                        let prefixLen = min(6, lastPartial.count)
+                        let sharesPrefix = text.lowercased().hasPrefix(lastPartial.prefix(prefixLen).lowercased())
+                        let timestampReset = lastStartTime > 0 && firstTimestamp == 0
+                        let sharpDrop = text.count < max(6, lastPartial.count / 2) && !sharesPrefix
+                        if timestampReset || sharpDrop {
+                            committedSegments.append(lastPartial)
+                            lastStartTime = -1
+                        }
+                    }
+
+                    if !text.isEmpty {
+                        lastPartial = text
+                        if firstTimestamp > 0 { lastStartTime = firstTimestamp }
+                    }
+
+                    if result.isFinal {
+                        resumed = true
+                        let finalParts = committedSegments + (lastPartial.isEmpty ? [] : [lastPartial])
+                        continuation.resume(returning: finalParts.joined(separator: " "))
+                    }
                 }
             }
         }

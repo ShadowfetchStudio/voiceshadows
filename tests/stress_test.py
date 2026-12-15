@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Repeatable synthetic stress-test suite for VoiceShadows (WAV/MP3 analysis, chunking, and conditioning)."""
+
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = ROOT / ".runtime/venv/bin/python"
+ENGINE = ROOT / "runtime/engine.py"
+FIXTURE_MP3 = ROOT / "tests/fixtures/librivox_sample_128kb.mp3"
+
+sys.path.insert(0, str(ROOT / "runtime"))
+import engine  # noqa: E402
+import numpy as np  # noqa: E402
+import soundfile as sf  # noqa: E402
+
+
+def run_analyze(path: Path) -> dict:
+    proc = subprocess.run([str(PYTHON), str(ENGINE), "--analyze", str(path)], capture_output=True, text=True, check=True)
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_mp3_fixture_and_autowindow() -> None:
+    assert FIXTURE_MP3.is_file(), f"Missing MP3 fixture at {FIXTURE_MP3}"
+    info = run_analyze(FIXTURE_MP3)
+    assert info["duration"] > 90.0, info
+    assert info["suggestedEnd"] - info["suggestedStart"] >= 15.0, info
+    print(f"[PASS] MP3 fixture analysis & auto-window: {info['suggestedStart']}s–{info['suggestedEnd']}s")
+
+
+def test_mp3_conditioning_dsp() -> None:
+    y, sr = sf.read(FIXTURE_MP3, dtype="float32", always_2d=True)
+    seg = y[int(11.5 * sr) : int(30.5 * sr)].mean(axis=1)
+    # Add synthetic leading dead silence + 50Hz rumble
+    t = np.arange(len(seg), dtype=np.float32) / sr
+    noisy = np.concatenate([np.zeros(int(sr * 0.8), dtype=np.float32), seg + 0.05 * np.sin(2 * math.pi * 50 * t)])
+    out = engine.condition_reference_audio(noisy, sr, mp3_optimize=True)
+    assert np.isfinite(out).all()
+    rms_db = 20 * math.log10(float(np.sqrt(np.mean(out**2))) + 1e-9)
+    peak_db = 20 * math.log10(float(np.max(np.abs(out))) + 1e-9)
+    assert -25.0 <= rms_db <= -16.0, f"Unexpected conditioned RMS: {rms_db:.1f} dB"
+    assert peak_db <= -1.0, f"Peak exceeded ceiling: {peak_db:.1f} dB"
+    # Verify clean trailing silence pad (~150ms) prevents trailing phoneme bleed
+    tail_rms = float(np.sqrt(np.mean(out[-int(sr * 0.12) :] ** 2)))
+    assert tail_rms < 1e-4, f"Expected clean trailing silence pad, got rms={tail_rms}"
+    print(f"[PASS] MP3 conditioning DSP: rms={rms_db:.1f} dB, peak={peak_db:.1f} dB, clean 150ms boundary")
+
+
+def test_chunking_edge_cases() -> None:
+    cases = [
+        ("Dr. Smith met Mr. Jones at St. Louis, e.g. in the U.S.A. Next sentence!", 1),
+        (" ".join(["enunciation"] * 40), 2),
+        ("Hello.", 1),
+        ("Para one.\n\nPara two with—em-dash and \"quotes\"!", 2),
+    ]
+    for text, expected_min in cases:
+        chunks = engine.chunk_script(text)
+        assert len(chunks) >= expected_min, (text, chunks)
+        assert chunks[-1][1] == 0.0
+    print("[PASS] Script chunker edge cases")
+
+
+def test_edge_wavs() -> None:
+    with tempfile.TemporaryDirectory(prefix="vs-stress-") as tmp:
+        tmp_dir = Path(tmp)
+        silent = tmp_dir / "silent.wav"
+        sf.write(silent, np.zeros(48_000 * 6, dtype=np.float32), 48_000)
+        info = run_analyze(silent)
+        assert info["peakDb"] <= -90.0
+
+        clipped = tmp_dir / "clipped.wav"
+        sf.write(clipped, np.ones(48_000 * 6, dtype=np.float32), 48_000)
+        info_c = run_analyze(clipped)
+        assert info_c["clipped"] is True
+    print("[PASS] Synthetic edge WAV analysis (silent & clipped)")
+
+
+if __name__ == "__main__":
+    test_mp3_fixture_and_autowindow()
+    test_mp3_conditioning_dsp()
+    test_chunking_edge_cases()
+    test_edge_wavs()
+    print("ALL STRESS TESTS PASSED.")
