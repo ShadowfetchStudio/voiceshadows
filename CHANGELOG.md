@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.0 — 2026-12-15
+
+### New
+- **Works without its source folder.** A copy of VoiceShadows that can't find the folder it was built from keeps its library in `~/Library/Application Support/VoiceShadows` and runs the voice engine scripts it carries inside the app. Builds made from a checkout keep using that checkout's library and engine, as before.
+- **Set Up Voice Engine.** On first launch without an engine, VoiceShadows explains what the engine needs and shows the exact Terminal command to install it. You can also point it at an engine folder you already have. The app never downloads anything by itself.
+- **Engine status in the toolbar** shows whether the engine is ready, busy, needs setup or failed last time, with the fix one click away.
+- **Clip details inspector** (⌥⌘I) lists the voice, delivery settings and seed of the selected take, so you can compare takes.
+- **New keyboard shortcuts:** ⌘N new recording, ⌘O import, ⌘E export the selected clip, ⌥⌘R check the microphone, ⌘. cancel generation, ⌘Delete remove (asks first), ⌘F search, and Space, J, K and L for playback.
+- **A level meter in dBFS** with the latest peak and the take's highest peak, in a floating recording bar.
+- `scripts/install.sh` builds, signs and installs the app in place so the Dock icon keeps working.
+
+### Changed
+- Import moved from ⌘I to ⌘O.
+- Appearance and reading size moved to Settings, which now has General, Audio and Voice Engine panes.
+- Search for voices and clips is in the toolbar.
+- Generation progress shows the percentage and elapsed time. Messages now say what to do next, with buttons such as Try Again, Show in Finder or Open Privacy Settings.
+- The interface uses system colors and text styles throughout.
+
+### Fixed
+- Generating speech from the app no longer fails after the clip is written. In 1.2.1 the engine could crash while shutting down, so the app reported an error and the new clip never appeared in Clips.
+- Quitting while recording now saves the take and adds it to your library. Quitting while generating asks first.
+- If a microphone is unplugged or the input changes during a take, the audio recorded so far is saved and the app says what happened. The microphone list updates when devices are plugged in or removed.
+- A failed import no longer leaves a copy of the audio in `VoiceData/references/`.
+- Importing, previewing a trimmed segment, transcribing and exporting long recordings no longer freeze the window.
+- Temporary files left behind by a crash are cleaned up at the next launch.
+
 ## 1.2.1 — 2026-12-15
 
 ### Fixed

@@ -19,21 +19,21 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.1</string>
+	<string>1.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSRemovableVolumesUsageDescription</key>
-	<string>VoiceShadows needs the project drive to open your local voice library, run the model and save recordings and clips.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>VoiceShadows uses your microphone to record high-fidelity reference voice takes for local voice cloning.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>VoiceShadows needs the drive that holds your voice library or engine to open recordings, run the model and save clips.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>VoiceShadows uses on-device speech recognition to automatically transcribe imported WAV files for accurate voice cloning.</string>
 </dict>

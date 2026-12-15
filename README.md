@@ -2,36 +2,84 @@
 
 A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
-Use your own voice or recordings you have permission to use. Review and label synthetic speech before sharing it.
+## Features
 
-## Build and run
+- **Record** a reference with a passage to read, a microphone picker that follows devices as you plug them in, a four-second mic check and a live dBFS meter. Takes are saved even if the microphone disappears or you quit mid-take.
+- **Import** WAV, MP3, AIFF, M4A or FLAC. Long files get a suggested 18-second segment.
+- **Edit the voice**: trim on the waveform or by the second, transcribe on this Mac, and review the words.
+- **Create speech** with presets and delivery controls. Generation shows progress, elapsed time and Cancel.
+- **Clips**: play, compare settings side by side in the details inspector, restore a take's voice and settings, and export 48 kHz, 24-bit WAV files.
 
-Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https://docs.astral.sh/uv/). From the repository root, run
+Generation and transcription run on this Mac. Use your own voice or recordings you have permission to use. Review and label synthetic speech before sharing it.
+
+## Build and install
+
+Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https://docs.astral.sh/uv/). From the repository root:
 
 ```bash
-./runtime/setup.sh
-./scripts/build-app.sh release
-open dist/VoiceShadows.app
+./runtime/setup.sh                 # one-time engine setup (downloads about 5 GB)
+./scripts/build-app.sh release     # builds dist/VoiceShadows.app
+./scripts/install.sh               # or: build, sign and install into /Applications
 ```
 
-Setup downloads dependencies and model weights. It chooses bf16 on Macs with at least 16 GB of memory and 8-bit weights otherwise. You can also choose `./runtime/setup.sh 8bit` or `./runtime/setup.sh bf16`. Run the build in `dist/` or copy it to Applications on the same Mac. The signed local build remembers the project folder so both copies use the same runtime and library. Keep that folder available. After moving the project, rebuild and replace the copy in Applications, or set `VOICESHADOWS_ROOT` to the project's absolute path at launch. Build on each Mac because the bundle contains the local checkout path.
+`setup.sh` chooses bf16 weights on Macs with at least 16 GB of memory and 8-bit weights otherwise. Pass `bf16` or `8bit` to choose.
 
-Releases are source only. There is no downloadable app because each build is tied to its own checkout, runtime and model weights. Download the source from the [latest release](https://github.com/ShadowfetchStudio/voiceshadows/releases/latest) or clone the repository, then follow the steps above.
+`install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
 
-Generation runs locally. VoiceShadows stores recordings, transcripts, scripts and exported takes in the checkout’s ignored `VoiceData/` directory. Back this up before moving or removing the checkout. The downloaded runtime is in `.runtime/`. The app only uses on-device English speech recognition. If recognition is unavailable, type the transcript.
+Releases are source only. Model weights and the Python environment are never bundled.
+
+## First launch and where things live
+
+If VoiceShadows can't find a working voice engine it opens **Set Up Voice Engine** (also in the Help menu, in Settings and behind the engine status in the toolbar). It explains what the engine needs, shows the exact Terminal command for this copy of the app, and has **Check Again** for when setup finishes. VoiceShadows never downloads anything itself. If you already have an engine folder made by setup, choose it with **Choose Folder…**.
+
+| Build | Library (recordings, transcripts, clips) | Engine |
+| --- | --- | --- |
+| `scripts/build-app.sh`, `scripts/install.sh` (default) | the checkout's `VoiceData/` | the checkout's `.runtime/` |
+| `--portable` builds, or any copy without its checkout | `~/Library/Application Support/VoiceShadows/VoiceData` | `~/Library/Application Support/VoiceShadows/Runtime`, using the engine scripts bundled in the app |
+
+A folder chosen in **Settings → Voice Engine** replaces the engine location in either case without moving your library. `VOICESHADOWS_ROOT` points the app at a checkout and `VOICESHADOWS_RUNTIME` at an engine folder for one launch.
+
+Builds that remember their checkout keep using it. If that drive is disconnected, VoiceShadows asks you to connect it, and offers **Use a Library in My User Folder** instead; it never moves or deletes files when you switch. Back up `VoiceData/` before moving or deleting a checkout. Don't move an engine folder after setup: run setup again in the new place.
+
+To install the engine for a portable copy by hand:
+
+```bash
+"/Applications/VoiceShadows.app/Contents/Resources/runtime/setup.sh" --runtime-dir "$HOME/Library/Application Support/VoiceShadows/Runtime"
+```
 
 ## Studio tour
 
 | Page | Shortcut | What you can do |
 | --- | --- | --- |
-| Record | ⌘1 | Pick one of [five passages](docs/ENUNCIATION_SCRIPTS.md) or write your own. Choose a microphone and run **Check Mic** for four seconds of live levels without saving audio. Press ⌘R to start or stop recording. |
+| Record | ⌘1 | Pick one of [five passages](docs/ENUNCIATION_SCRIPTS.md) or write your own. Choose a microphone and run **Check Mic** (⌥⌘R) for four seconds of live levels without saving audio. Press ⌘R to start or stop recording. |
 | Voice Editor | ⌘2 | Drag the waveform boundaries or enter times in seconds. Check the selected peak and preview the words. **Find 18s** suggests a section for files over 45 seconds. |
-| Create Speech | ⌘3 | Write a script, compare presets and adjust speed, temperature, sampling and seed. Press ⌘Return to generate. Duration estimates assume 150 words per minute. |
-| Clips | ⌘4 | Search by voice, text or preset. Sort by duration, scrub playback, reuse a script or export a WAV. **Restore** brings back the original voice, script and saved delivery settings. |
+| Create Speech | ⌘3 | Write a script, compare presets and adjust speed, temperature, sampling and seed. Press ⌘Return to generate and ⌘. to cancel. Duration estimates assume 150 words per minute. |
+| Clips | ⌘4 | Search from the toolbar, sort by length, play, open clip details (⌥⌘I), restore a voice and its settings, or export a WAV (⌘E). |
 
-Use ⌘I or drag in WAV, MP3, AIFF, M4A or FLAC audio. Switch between System, Light and Dark in the toolbar. Removing an available library item moves its audio to Trash and removes its metadata from the library.
+Drag in audio or use ⌘O to import. Removing a voice or clip asks first and moves its audio to the Trash.
 
 If a WAV is missing at launch, VoiceShadows keeps the saved information. A missing output still lets you reuse the script or restore its settings when the source voice is available. Removing an unavailable clip deletes only its library entry. For recovery, return the original files with their original names to `VoiceData/references/` or `VoiceData/outputs/` and reopen the app.
+
+## Keyboard shortcuts
+
+| Action | Keys |
+| --- | --- |
+| New recording (Record page) | ⌘N |
+| Import audio | ⌘O |
+| Export selected clip | ⌘E |
+| Record / Stop and save | ⌘R |
+| Check microphone | ⌥⌘R |
+| Generate speech | ⌘Return |
+| Cancel generation | ⌘. |
+| Play or pause the selected clip or voice segment | Space |
+| Back / forward 5 seconds, pause | J / L, K |
+| Remove selected clip or voice | ⌘Delete |
+| Record, Voice Editor, Create Speech, Clips | ⌘1 – ⌘4 |
+| Show clip details | ⌥⌘I |
+| Search voices and clips | ⌘F |
+| Settings | ⌘, |
+
+Space, J, K and L act only when you aren't typing in a text field.
 
 ## Getting a closer match
 
@@ -43,7 +91,7 @@ If a WAV is missing at launch, VoiceShadows keeps the saved information. A missi
 
 ## Regression checks
 
-Run `./scripts/check.sh` after setup for Swift tests, Python audio checks and a release build. Use `./scripts/check.sh --model` for an additional synthesis test with a synthetic macOS voice. The checks use temporary audio and a bundled LibriVox MP3 fixture. See the [learning log](docs/LEARNING.md) for measurements and follow-up checks.
+Run `./scripts/check.sh` after setup for Swift tests, Python audio checks and a release build with warnings treated as errors. Set `SWIFT_SCRATCH_PATH` to keep build products outside the checkout. `VOICESHADOWS_SNAPSHOT_DIR=/some/folder swift test --filter renderKeyViews` writes PNGs of each page in Light and Dark. Use `./scripts/check.sh --model` for an additional synthesis test with a synthetic macOS voice. The checks use temporary audio and a bundled LibriVox MP3 fixture. See the [learning log](docs/LEARNING.md) for measurements and follow-up checks.
 
 For a repeatable comparison of processing modes using two synthetic voices and three prompts per voice, run
 
