@@ -1,0 +1,166 @@
+import AVFoundation
+import SwiftUI
+
+enum Waveform {
+    static func peaks(url: URL, count: Int = 320) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard file.length > 0, count > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16384),
+              let data = buffer.floatChannelData else { return [] }
+        var peaks = [Float](repeating: 0, count: count)
+        let total = Int(file.length)
+        while file.framePosition < file.length {
+            try Task.checkCancellation()
+            let start = Int(file.framePosition)
+            try file.read(into: buffer)
+            if buffer.frameLength == 0 { break }
+            for i in 0..<Int(buffer.frameLength) {
+                let index = min(count - 1, (start + i) * count / total)
+                for channel in 0..<Int(format.channelCount) {
+                    peaks[index] = max(peaks[index], abs(data[channel][i]))
+                }
+            }
+        }
+        return peaks
+    }
+}
+
+struct VoiceEditor: View {
+    @EnvironmentObject var store: WorkspaceStore
+    @EnvironmentObject var player: AudioPlayer
+    @Binding var voice: VoiceReference
+    @Binding var tab: StudioTab
+    @Binding var removal: VoiceReference?
+    @State private var peaks: [Float] = []
+    @State private var draggingStart: Bool?
+    @State private var draft: VoiceReference?
+    @State private var scanning = false
+    private var url: URL { store.audioURL(for: voice) }
+    private var playing: Bool { player.playingURL == url }
+    private var segment: VoiceReference { draft ?? voice }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    TextField("Voice name", text: $voice.name).font(.title.bold()).textFieldStyle(.plain)
+                    Menu("Voice options", systemImage: "ellipsis.circle") {
+                        Button("Show in Finder") { reveal(url) }
+                        Button("Remove Voice…", role: .destructive) { removal = voice }.disabled(store.isGenerating)
+                    }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
+                }
+                HStack {
+                    Text(String(format: "%@   ·   %.1f kHz   ·   %.2f sec   ·   Peak %.1f dBFS", voice.originalFormat ?? "WAV", Double(voice.sampleRate)/1000, voice.duration, voice.peakDb))
+                    if voice.clipped { Label("Clipped", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                }.foregroundStyle(.secondary)
+                VStack(spacing: 14) {
+                    HStack {
+                        Button(playing ? "Stop" : "Play Segment", systemImage: playing ? "stop.fill" : "play.fill") {
+                            player.togglePlay(url: url, start: voice.trimStart, end: voice.trimEnd)
+                        }.disabled(!voice.isDurationValid)
+                        Text(String(format: "%.2fs selected", segment.effectiveDuration)).monospacedDigit()
+                        Spacer()
+                        if voice.duration > 45 {
+                            Button(scanning ? "Scanning…" : "Find 18s", action: suggest).disabled(scanning)
+                        }
+                        Button("Reset") { voice.trimStart = 0; voice.trimEnd = 0 }
+                    }
+                    timeline
+                    HStack {
+                        boundary(true)
+                        Spacer()
+                        boundary(false)
+                    }
+                }.panel()
+                HStack {
+                    Text("Transcript").font(.title3.bold())
+                    Spacer()
+                    if store.isTranscribing { ProgressView().controlSize(.small) }
+                    Button("Transcribe on Mac", systemImage: "text.bubble") { store.autoTranscribeSelected() }
+                        .disabled(store.isTranscribing || !voice.isDurationValid)
+                }
+                TextEditor(text: $voice.transcript).font(.system(size: 16)).scrollContentBackground(.hidden)
+                    .frame(minHeight: 120).panel().accessibilityLabel("Exact transcript")
+                HStack {
+                    Text(voice.guidance ?? "Check every word against the selected segment.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Create Speech", systemImage: "arrow.right") { tab = .clone }
+                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(!voice.isReadyForCloning)
+                }
+            }.padding(26).frame(maxWidth: 1000)
+        }
+        .task(id: url) {
+            let source = url
+            let task = Task.detached(priority: .utility) { try Waveform.peaks(url: source) }
+            peaks = await withTaskCancellationHandler { (try? await task.value) ?? [] } onCancel: { task.cancel() }
+        }
+        .onChange(of: [voice.trimStart, voice.trimEnd]) { if playing { player.stop() } }
+    }
+
+    private func suggest() {
+        let source = url
+        let original = voice
+        scanning = true
+        Task {
+            let bounds = await Task.detached { WorkspaceStore.findBestWindow(at: source) }.value
+            scanning = false
+            guard voice == original, store.selectedReferenceId == original.id else { return }
+            voice.trimStart = bounds.0
+            voice.trimEnd = bounds.1
+        }
+    }
+
+    private func boundary(_ start: Bool) -> some View {
+        let value = Binding<Double>(get: { start ? segment.trimStart : segment.segmentEnd },
+            set: { voice.moveBoundary(start: start, to: $0) })
+        return HStack {
+            Text(start ? "Start" : "End")
+            TextField("Seconds", value: value, format: .number.precision(.fractionLength(2)))
+                .monospacedDigit().frame(width: 80).textFieldStyle(.roundedBorder)
+                .accessibilityLabel(start ? "Start in seconds" : "End in seconds")
+            Stepper(start ? "Adjust start" : "Adjust end", value: value, in: 0...max(0, voice.duration), step: 0.1).labelsHidden()
+        }
+    }
+
+    private var timeline: some View {
+        let length = max(0.001, voice.duration)
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            let left = width * segment.trimStart / length
+            let right = width * segment.segmentEnd / length
+            Canvas { context, size in
+                let area = CGRect(x: left, y: 0, width: max(0, right - left), height: size.height)
+                context.fill(Path(area), with: .color(.indigo.opacity(0.12)))
+                let step = width / CGFloat(max(1, peaks.count))
+                let scale = max(peaks.max() ?? 0, 0.01)
+                for (i, peak) in peaks.enumerated() {
+                    let x = CGFloat(i) * step
+                    let h = max(2, CGFloat(peak / scale) * size.height * 0.88)
+                    let rect = CGRect(x: x, y: (size.height - h)/2, width: max(1, step * 0.72), height: h)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(x >= left && x <= right ? .indigo : .secondary.opacity(0.45)))
+                }
+                for x in [left, right] {
+                    context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(.indigo))
+                    context.fill(Path(roundedRect: CGRect(x: x - 5, y: size.height / 2 - 14, width: 10, height: 28), cornerRadius: 5), with: .color(.indigo))
+                }
+                if playing {
+                    let x = left + width * player.currentTime / length
+                    context.fill(Path(CGRect(x: x, y: 0, width: 2, height: size.height)), with: .color(.red))
+                }
+            }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 1).onChanged { event in
+                if draggingStart == nil {
+                    draggingStart = abs(event.startLocation.x - left) < abs(event.startLocation.x - right)
+                    if playing { player.stop() }
+                }
+                var candidate = voice
+                candidate.moveBoundary(start: draggingStart == true, to: event.location.x / max(width, 1) * length)
+                draft = candidate
+            }.onEnded { _ in
+                if let draft { voice.trimStart = draft.trimStart; voice.trimEnd = draft.trimEnd }
+                draft = nil
+                draggingStart = nil
+            })
+        }.frame(height: 100).padding(.horizontal, 6).help("Drag either edge to trim. Use the fields for precise timing.")
+    }
+}

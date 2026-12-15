@@ -6,6 +6,8 @@ import Speech
 @MainActor
 final class AudioRecorder: ObservableObject {
     @Published var isRecording = false
+    @Published var requesting = false
+    var busy: Bool { requesting || isRecording }
     @Published var elapsedSeconds: Double = 0
     @Published var currentLevelDb: Float = -60
     @Published var peakDb: Float = -60
@@ -75,7 +77,7 @@ final class AudioRecorder: ObservableObject {
             }
         }
         self.availableInputs = found
-        if selectedInputId == 0, let first = found.first {
+        if !found.contains(where: { $0.id == selectedInputId }), let first = found.first {
             selectedInputId = first.id
         }
     }
@@ -86,8 +88,10 @@ final class AudioRecorder: ObservableObject {
         case .authorized:
             startRecording(to: destinationURL)
         case .notDetermined:
+            requesting = true
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                 Task { @MainActor in
+                    self?.requesting = false
                     if granted {
                         self?.startRecording(to: destinationURL)
                     } else {
@@ -281,6 +285,11 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         } catch {
             stop()
         }
+    }
+
+    func seek(_ time: Double) {
+        currentTime = min(duration, max(0, time))
+        player?.currentTime = currentTime
     }
 
     func stop() {
