@@ -4,8 +4,8 @@
 #   scripts/install.sh [--force] [--portable]
 #
 # The new copy is staged beside the destination and swapped in with renames, so the path
-# (and the Dock icon pointing at it) stays the same. The previous copy is kept as
-# VoiceShadows.app.previous until the swap succeeds. A running copy is never replaced
+# (and the Dock icon pointing at it) stays the same. The previous copy is kept in
+# the unique staging folder until the installed signature verifies. A running copy is never replaced
 # unless you pass --force. User data (VoiceData, the engine runtime, preferences) is never
 # touched. By default the app keeps using this checkout's VoiceData/ and .runtime/, like
 # build-app.sh. --portable installs an app that uses ~/Library/Application Support instead.
@@ -27,7 +27,17 @@ name="VoiceShadows.app"
 mkdir -p "$install_dir"
 install_dir="$(cd "$install_dir" && pwd -P)"
 target="$install_dir/$name"
-previous="$target.previous"
+if [[ -L "$target" || ( -e "$target" && ! -d "$target" ) ]]; then
+    echo "Expected an application directory at $target. Nothing was changed." >&2
+    exit 1
+fi
+if [[ -d "$target" ]]; then
+    current_id="$(plutil -extract CFBundleIdentifier raw "$target/Contents/Info.plist")"
+    if [[ "$current_id" != com.shadowfetch.voiceshadows ]]; then
+        echo "The existing folder is not VoiceShadows. Nothing was changed." >&2
+        exit 1
+    fi
+fi
 
 if pgrep -f "^$target/Contents/MacOS/VoiceShadows" >/dev/null 2>&1; then
     if (( ! force )); then
@@ -41,7 +51,18 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/voiceshadows-install.XXXXXXXX")"
 staging=""
 cleanup() {
     rm -rf "$work"
-    if [[ -n "$staging" ]]; then rm -rf "$staging"; fi
+    if [[ -n "$staging" ]]; then
+        if [[ -d "$staging/previous.app" ]]; then
+            # A failed rename or interrupted install must never destroy the previous copy.
+            if [[ ! -e "$target" ]] && mv "$staging/previous.app" "$target"; then
+                echo "Restored the previous copy." >&2
+            else
+                echo "Previous copy retained at $staging/previous.app" >&2
+                return 1
+            fi
+        fi
+        rm -rf "$staging"
+    fi
 }
 trap cleanup EXIT
 
@@ -55,13 +76,14 @@ echo "Signed by: ${signature:-ad hoc signature}"
 staging="$(mktemp -d "$install_dir/.$name.staging.XXXXXXXX")"
 ditto "$built" "$staging/$name"
 
-rm -rf "$previous"
-if [[ -e "$target" ]]; then mv "$target" "$previous"; fi
-if ! mv "$staging/$name" "$target"; then
-    echo "Could not move the new copy into place. Restoring the previous copy." >&2
-    if [[ -e "$previous" ]]; then mv "$previous" "$target"; fi
+codesign --verify --deep --strict "$staging/$name"
+previous="$staging/previous.app"
+if [[ -d "$target" ]]; then mv "$target" "$previous"; fi
+mv "$staging/$name" "$target"
+if ! codesign --verify --deep --strict "$target"; then
+    echo "Installed signature verification failed." >&2
+    mv "$target" "$staging/failed.app"
     exit 1
 fi
-codesign --verify --deep --strict "$target"
 rm -rf "$previous"
-echo "Installed $target ($(defaults read "$target/Contents/Info" CFBundleShortVersionString))"
+echo "Installed $target ($(plutil -extract CFBundleShortVersionString raw "$target/Contents/Info.plist"))"
