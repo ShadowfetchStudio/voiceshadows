@@ -247,21 +247,26 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var timer: Timer?
 
-    func togglePlay(url: URL) {
+    func togglePlay(url: URL, start: Double = 0, end: Double = 0) {
         if isPlaying, playingURL == url {
             stop()
             return
         }
-        play(url: url)
-    }
 
-    func play(url: URL) {
         stop()
         do {
-            let p = try AVAudioPlayer(contentsOf: url)
+            let p: AVAudioPlayer
+            if start > 0 || end > 0 {
+                let slice = FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID()).wav")
+                defer { try? FileManager.default.removeItem(at: slice) }
+                try WorkspaceStore.extractTrimmedWAV(inputURL: url, outputURL: slice, trimStart: start, trimEnd: end)
+                p = try AVAudioPlayer(data: Data(contentsOf: slice))
+            } else {
+                p = try AVAudioPlayer(contentsOf: url)
+            }
             p.delegate = self
             p.prepareToPlay()
-            p.play()
+            guard p.play() else { return }
             self.player = p
             self.playingURL = url
             self.duration = p.duration
@@ -297,6 +302,19 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
 enum OnDeviceTranscriber {
+    static func request(url: URL, supported: Bool) throws -> SFSpeechURLRecognitionRequest {
+        guard supported else {
+            throw NSError(domain: "VoiceShadows", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "On-device English recognition is unavailable. Type or paste the transcript to keep your audio local."
+            ])
+        }
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+        return request
+    }
+
     static func transcribe(url: URL) async throws -> String {
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { auth in
@@ -319,12 +337,7 @@ enum OnDeviceTranscriber {
             )
         }
 
-        let request = SFSpeechURLRecognitionRequest(url: url)
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
+        let request = try request(url: url, supported: recognizer.supportsOnDeviceRecognition)
 
         return try await withCheckedThrowingContinuation { continuation in
             var resumed = false

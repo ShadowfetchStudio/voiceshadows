@@ -662,10 +662,10 @@ struct ReferenceInspectorView: View {
                                 .font(.system(size: 14, weight: .semibold))
 
                             Button {
-                                player.togglePlay(url: store.audioURL(for: ref))
+                                player.togglePlay(url: store.audioURL(for: ref), start: ref.trimStart, end: ref.trimEnd)
                             } label: {
                                 let playing = player.isPlaying && player.playingURL == store.audioURL(for: ref)
-                                Label(playing ? "Stop Preview" : "Play Reference", systemImage: playing ? "stop.fill" : "play.fill")
+                                Label(playing ? "Stop Preview" : "Play Segment", systemImage: playing ? "stop.fill" : "play.fill")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 7)
@@ -674,6 +674,10 @@ struct ReferenceInspectorView: View {
                                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.border, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
+                            .disabled(!ref.isDurationValid && player.playingURL != store.audioURL(for: ref))
+                            .onChange(of: [ref.trimStart, ref.trimEnd]) {
+                                if player.playingURL == store.audioURL(for: ref) { player.stop() }
+                            }
                         }
 
                         HStack(spacing: 12) {
@@ -757,7 +761,7 @@ struct ReferenceInspectorView: View {
                                 }
                             }
                             .buttonStyle(.bordered)
-                            .disabled(store.isTranscribing)
+                            .disabled(store.isTranscribing || !ref.isDurationValid)
                         }
 
                         TextEditor(text: binding.transcript)

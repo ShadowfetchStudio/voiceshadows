@@ -1,0 +1,35 @@
+import AVFoundation
+import Speech
+import Testing
+@testable import VoiceShadows
+
+@Test func transcriptionRequiresLocalSupport() throws {
+    let url = URL(fileURLWithPath: "sample.wav")
+    #expect(throws: Error.self) { try OnDeviceTranscriber.request(url: url, supported: false) }
+    #expect(try OnDeviceTranscriber.request(url: url, supported: true).requiresOnDeviceRecognition)
+}
+
+@Test func selectedAudioUsesOnlyRequestedFrames() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("source.wav")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
+    do {
+        let file = try AVAudioFile(forWriting: source, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 120000)!
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<120000 {
+            buffer.floatChannelData![0][i] = (24000..<96000).contains(i) ? 0.25 : 0
+        }
+        try file.write(from: buffer)
+    }
+    let slice = folder.appendingPathComponent("slice.wav")
+    try WorkspaceStore.extractTrimmedWAV(inputURL: source, outputURL: slice, trimStart: 1, trimEnd: 4)
+    let info = try WorkspaceStore.analyzeWAV(at: slice)
+    #expect(info.duration == 3)
+    #expect(abs(info.rmsDb + 12.0412) < 0.01)
+    #expect(throws: Error.self) {
+        try WorkspaceStore.extractTrimmedWAV(inputURL: source, outputURL: slice, trimStart: 4, trimEnd: 1)
+    }
+}

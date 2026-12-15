@@ -13,6 +13,7 @@ let package = Package(
         .executableTarget(
             name: "VoiceShadows",
             path: "Sources/VoiceShadows"
-        )
+        ),
+        .testTarget(name: "VoiceShadowsTests", dependencies: ["VoiceShadows"], path: "TestsSwift")
     ]
 )

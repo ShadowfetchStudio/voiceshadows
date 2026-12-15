@@ -219,8 +219,8 @@ final class WorkspaceStore: ObservableObject {
                 let transcribeURL: URL
                 if trimStart > 0 || trimEnd > 0 {
                     let slice = FileManager.default.temporaryDirectory.appendingPathComponent("vs-transcribe-\(UUID().uuidString).wav")
-                    try Self.extractTrimmedWAV(inputURL: sourceURL, outputURL: slice, trimStart: trimStart, trimEnd: trimEnd)
                     tempSliceURL = slice
+                    try Self.extractTrimmedWAV(inputURL: sourceURL, outputURL: slice, trimStart: trimStart, trimEnd: trimEnd)
                     transcribeURL = slice
                 } else {
                     transcribeURL = sourceURL
@@ -228,10 +228,16 @@ final class WorkspaceStore: ObservableObject {
 
                 let text = try await OnDeviceTranscriber.transcribe(url: transcribeURL)
                 await MainActor.run {
-                    if let idx = self.references.firstIndex(where: { $0.id == ref.id }) {
-                        self.references[idx].transcript = text
-                        self.saveLibrary()
+                    guard let idx = self.references.firstIndex(where: { $0.id == ref.id }),
+                          self.references[idx].trimStart == trimStart,
+                          self.references[idx].trimEnd == trimEnd,
+                          self.references[idx].transcript == ref.transcript else {
+                        self.isTranscribing = false
+                        self.statusBanner = "Reference changed during transcription. Kept your edits."
+                        return
                     }
+                    self.references[idx].transcript = text
+                    self.saveLibrary()
                     self.isTranscribing = false
                     self.statusBanner = "Auto-transcription complete. Review and fix any word mismatches for peak cloning accuracy."
                 }
@@ -611,7 +617,9 @@ final class WorkspaceStore: ObservableObject {
         let sr = format.sampleRate
         let startFrame = AVAudioFramePosition(max(0.0, trimStart) * sr)
         let endFrame = trimEnd > 0 ? min(inputFile.length, AVAudioFramePosition(trimEnd * sr)) : inputFile.length
-        guard endFrame > startFrame else { return }
+        guard endFrame > startFrame else {
+            throw NSError(domain: "VoiceShadows", code: 11, userInfo: [NSLocalizedDescriptionKey: "Trim end must follow trim start."])
+        }
 
         inputFile.framePosition = startFrame
         let wavSettings: [String: Any] = [
