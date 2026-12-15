@@ -265,6 +265,12 @@ final class WorkspaceStore: ObservableObject {
         saveLibrary()
     }
 
+    nonisolated static func exportWAV(from source: URL, to destination: URL) throws {
+        guard source.resolvingSymlinksInPath() != destination.resolvingSymlinksInPath() else { return }
+        let audio = try Data(contentsOf: source, options: .mappedIfSafe)
+        try audio.write(to: destination, options: .atomic)
+    }
+
     func exportClip(_ clip: GeneratedClip) {
         let panel = NSSavePanel()
         panel.title = "Export 48 kHz 24-bit Cloned WAV"
@@ -272,11 +278,7 @@ final class WorkspaceStore: ObservableObject {
         panel.nameFieldStringValue = "VoiceShadows-\(clip.referenceName.replacingOccurrences(of: " ", with: "_")).wav"
         if panel.runModal() == .OK, let dest = panel.url {
             do {
-                let fm = FileManager.default
-                if fm.fileExists(atPath: dest.path) {
-                    try fm.removeItem(at: dest)
-                }
-                try fm.copyItem(at: audioURL(for: clip), to: dest)
+                try Self.exportWAV(from: audioURL(for: clip), to: dest)
                 statusBanner = "Exported WAV to \(dest.lastPathComponent)."
             } catch {
                 errorBanner = "Export failed: \(error.localizedDescription)"
@@ -324,6 +326,7 @@ final class WorkspaceStore: ObservableObject {
             try ref.transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
             try cleanedScript.write(to: scriptURL, atomically: true, encoding: .utf8)
         } catch {
+            try? FileManager.default.removeItem(at: tempDir)
             isGenerating = false
             errorBanner = "Failed to prepare script files: \(error.localizedDescription)"
             return
@@ -337,8 +340,8 @@ final class WorkspaceStore: ObservableObject {
             "--script-file", scriptURL.path,
             "--output", outputURL.path,
             "--runtime-dir", runtimeDir.path,
-            "--trim-start", String(format: "%.2f", ref.trimStart),
-            "--trim-end", String(format: "%.2f", ref.trimEnd),
+            "--trim-start", String(ref.trimStart),
+            "--trim-end", String(ref.trimEnd),
             "--temperature", String(format: "%.2f", settings.temperature),
             "--top-p", String(format: "%.2f", settings.topP),
             "--repetition-penalty", String(format: "%.2f", settings.repetitionPenalty),
@@ -370,6 +373,18 @@ final class WorkspaceStore: ObservableObject {
             var lastError: String?
             do {
                 try process.run()
+                // Drain both pipes concurrently so verbose model logs cannot stall generation.
+                let diagnostics = Task.detached {
+                    let handle = stderrPipe.fileHandleForReading
+                    var tail = Data()
+                    while true {
+                        let bytes = handle.availableData
+                        if bytes.isEmpty { break }
+                        tail.append(bytes)
+                        tail = tail.suffix(4096)
+                    }
+                    return String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
                 let handle = stdoutPipe.fileHandleForReading
                 var buffer = Data()
 
@@ -399,8 +414,7 @@ final class WorkspaceStore: ObservableObject {
                 }
 
                 process.waitUntilExit()
-                let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let errText = await diagnostics.value
                 try? FileManager.default.removeItem(at: tempDir)
 
                 let exitCode = process.terminationStatus
@@ -615,8 +629,8 @@ final class WorkspaceStore: ObservableObject {
         let inputFile = try AVAudioFile(forReading: inputURL)
         let format = inputFile.processingFormat
         let sr = format.sampleRate
-        let startFrame = AVAudioFramePosition(max(0.0, trimStart) * sr)
-        let endFrame = trimEnd > 0 ? min(inputFile.length, AVAudioFramePosition(trimEnd * sr)) : inputFile.length
+        let startFrame = AVAudioFramePosition((min(max(0, trimStart), Double(inputFile.length) / sr) * sr).rounded(.toNearestOrEven))
+        let endFrame = trimEnd > 0 ? AVAudioFramePosition((min(trimEnd, Double(inputFile.length) / sr) * sr).rounded(.toNearestOrEven)) : inputFile.length
         guard endFrame > startFrame else {
             throw NSError(domain: "VoiceShadows", code: 11, userInfo: [NSLocalizedDescriptionKey: "Trim end must follow trim start."])
         }

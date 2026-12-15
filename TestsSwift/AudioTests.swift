@@ -33,3 +33,18 @@ import Testing
         try WorkspaceStore.extractTrimmedWAV(inputURL: source, outputURL: slice, trimStart: 4, trimEnd: 1)
     }
 }
+
+@Test func failedExportPreservesExistingAudio() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let destination = folder.appendingPathComponent("previous.wav")
+    let source = folder.appendingPathComponent("new.wav")
+    try Data([1]).write(to: destination)
+    #expect(throws: Error.self) { try WorkspaceStore.exportWAV(from: source, to: destination) }
+    try WorkspaceStore.exportWAV(from: destination, to: destination)
+    #expect(try Data(contentsOf: destination) == Data([1]))
+    try Data([2]).write(to: source)
+    try WorkspaceStore.exportWAV(from: source, to: destination)
+    #expect(try Data(contentsOf: destination) == Data([2]))
+}
