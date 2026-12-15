@@ -1,8 +1,10 @@
 # Known issues (ranked, unfixed)
 
-1. **Quitting during a recording loses the take.** Nothing calls `InputCapture.finish()` or registers the take at termination. The repo has no `willTerminate` handling. `AudioRecorder.stopRecording` runs only from the view or the timer.
-2. **Imports leave orphaned audio when analysis fails.** In `WorkspaceStore.importAudioFile`, the copy or conversion happens before `analyzeWAV`. If analysis throws, the catch block leaves `import-*.wav` in `VoiceData/references/`.
-3. **Some file work runs on the main thread.** Preview slicing happens in `AudioPlayer.togglePlay` (`extractTrimmedWAV`). The transcription slice is made in a non-detached `Task` inside `autoTranscribeSelected`. `importAudioFile` converts and analyzes audio, and `registerRecordedTake` runs `analyzeWAV`. A long file can freeze the UI.
-4. **Device changes are not observed.** No observer is registered for `AVAudioEngineConfigurationChange` or the hardware device list. The input list refreshes only at launch and from the button. The 2 s stall detector catches a disconnect during a take, which now saves the audio.
-5. **Generation has no timeout.** It relies on manual Cancel.
-6. **Crashes can leave private files behind.** Temporary transcript and script files, preview slices and transcription slices go in `$TMPDIR`. They are deleted on normal paths but survive an app crash. If the engine is force-exited after the 15 s grace period, `.voiceshadows-*` stays in `outputs/`.
+Fixed in cycle 2 (1.3.0): quitting during a take, orphaned imports, main-thread file work, unobserved device changes, crash leftovers in the temp folder and outputs, and the engine aborting at exit under `--parent-pipe` (which made generation from the app fail in 1.2.1).
+
+1. **Generation has no timeout.** It relies on Cancel (⌘.). A stall watchdog needs real timing data per chunk.
+2. **Not verified by a person in the running app:** Space/J/K/L behavior next to text fields, ⌘F focusing the toolbar search, Liquid Glass on the transport, VoiceOver order, Increase Contrast, Full Keyboard Access, the first-run sheet flow, and live hardware unplug/default-input switches mid-take.
+3. **Trim edits are not undoable** through `UndoManager`. Text editors have their own undo.
+4. **Offscreen snapshots are approximate.** Glass, sidebar selection and some bezels don't render in `cacheDisplay`.
+5. **A chosen engine folder that moves** shows "missing Python" (venv links are absolute). The fix is to run setup again; there is no relocation.
+6. **Distribution:** still no Developer ID signing or notarization. Model, MLX Audio and FFmpeg licenses are only mentioned in the README.

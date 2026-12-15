@@ -5,3 +5,18 @@
 - Do not make the engine exit on stdin EOF by default. CLI and test runners often use a closed stdin or `/dev/null`. The behavior is enabled only by `--parent-pipe`.
 - A tap closure that inherits MainActor isolation traps on the first live buffer. Keep it `@Sendable` (see LEARNING.md, "Input capture").
 - Checks of synthetic audio format cannot assess intelligibility or resemblance. See the quality tables in [docs/LEARNING.md](../docs/LEARNING.md).
+- A Python daemon thread reading `sys.stdin.buffer` makes interpreter shutdown abort ("could not acquire lock for <_io.BufferedReader name='<stdin>'>"). Read the descriptor with `os.read`. Verified by `test_engine_finishes_cleanly_while_app_holds_lifeline` (SIGABRT before, exit 0 after).
+- Swift Testing runs tests in parallel on the main actor's executor; a test that blocks the main run loop delays every other `@MainActor` test.
+- `NSWindow(contentRect:…)` defaults to `isReleasedWhenClosed = true`; under ARC, `close()` then over-releases it and crashes later in an autorelease pool pop.
+- CoreAudio `AudioObjectAddPropertyListenerBlock` on `kAudioHardwarePropertyDevices` and `kAudioHardwarePropertyDefaultInputDevice` with the main queue is enough to keep a picker current. Keep the listener in a small `@unchecked Sendable` owner that removes it in `deinit`.
+
+## Reusable across ShadowCode apps
+
+- **Opt-in launch trace.** `LaunchTrace` writes time-since-process-start (from `sysctl KERN_PROC_PID`) at first window and first data, plus a dump of every menu item and key equivalent, only when an environment variable names a file. Gives honest launch medians without Instruments and proves there are no duplicate shortcuts.
+- **Measure with a test bundle ID.** Assemble the release binary into a scratch `.app` with a `.cycle2test` bundle ID and env overrides for data folders, so measurements never touch the owner's preferences or library.
+- **Session object for commands.** Put window state that menus need in one `@MainActor ObservableObject`; `Commands` take it as `@ObservedObject`. Avoids `FocusedValue` plumbing in single-window apps.
+- **Bare-key media shortcuts** (Space, J/K/L) as `onKeyPress` on the root view, returning `.ignored` when `NSApp.keyWindow?.firstResponder is NSText`.
+- **Locations struct.** Resolve "where data and helpers live" in one pure, testable function with injected environment, bundle and defaults; keep the old layout first so existing installs keep working.
+- **Install script pattern.** Build into a temp folder, `ditto` to a staging folder on the destination volume, rename old → `.previous`, rename staging → target, verify, delete `.previous`; refuse when `pgrep -f "^$target/Contents/MacOS/"` matches unless `--force`. Identify the signing identity by the certificate's `OU=<team>`.
+- **Offscreen PNGs.** `NSHostingView` in a borderless window at (−20000, −20000), `isReleasedWhenClosed = false`, window-background color behind the root view, `performAsCurrentDrawingAppearance` around `cacheDisplay`. Good for layout and color review only.
+- **Banner with an action.** A message plus one enum-typed next step (Retry, Show in Finder, Open Privacy pane) reads better than raw errors and is testable.

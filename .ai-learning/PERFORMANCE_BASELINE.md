@@ -17,6 +17,35 @@ Method: release build with a test bundle ID (`com.shadowfetch.voiceshadows.cycle
 | Python stress suite | 18 checks pass |
 | Release build | 0 warnings, 0 errors |
 
+## Cycle 2 after (2026-12-15, v1.3.0)
+
+Same method and machine, interleaved with a second baseline series to see the noise. Each series is three launches.
+
+| Series | First window (ms) | Library open (ms) | Idle CPU | RSS (MB) |
+| --- | --- | --- | --- | --- |
+| Baseline A (9082ed6) | 426.6 / 229.0 / 298.7 | 544.9 / 289.5 / 377.5 | 0.0 % | 110.4 / 82.5 / 101.2 |
+| Baseline B (9082ed6) | 297.7 / 231.1 / 211.3 | 355.0 / 280.0 / 266.7 | 0.0 % | 105.3 / 96.7 / 114.8 |
+| After A (UI pass) | 271.4 / 195.2 / 296.8 | 331.1 / 251.4 / 365.7 | 0.0 % | 81.1 / 94.6 / 119.6 |
+| After B (UI pass) | 205.2 / 244.7 / 240.9 | 266.9 / 332.4 / 338.4 | 0.0 % | 107.1 / 78.4 / 113.4 |
+| Final (1.3.0) | 428.5 / 287.9 / 202.3 | 521.0 / 352.3 / 284.7 | 0.0 % | 115.0 / 120.6 / 120.8 |
+
+| Median | Before (6 runs) | After (9 runs) |
+| --- | --- | --- |
+| First window | 264 ms | 245 ms |
+| Library open | 322 ms | 332 ms |
+| Idle CPU 10 s after launch | 0.0 % | 0.0 % |
+| RSS 10 s after launch | 103 MB | 113 MB |
+
+Launch time and idle CPU did not regress. Memory is up about 10 MB at the median, within a run-to-run spread of 78–124 MB for both builds; the native List, inspector and toolbar search are the likely cost. The first launch of a build also showed the engine setup sheet once (the test library has no engine).
+
+| Other (after) | Value |
+| --- | --- |
+| `swift test` (58 tests) | about 11.5 s test time; the snapshot test takes about 10 s of it |
+| Python stress suite | 19 checks pass |
+| Release build with `-warnings-as-errors` | 0 warnings |
+| Model smoke (bf16, `--model`) | pass, 1.477 s clip |
+| App pipeline generation (`portableLayoutGeneratesSpeech`) | pass, about 15 s including model load |
+
 ## Earlier measurements (cycle 1)
 
 | Measure | Value |

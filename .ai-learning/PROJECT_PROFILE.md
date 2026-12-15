@@ -4,8 +4,10 @@ VoiceShadows is a local voice studio for Apple silicon Macs running macOS 15 or 
 
 - Swift app: `Sources/VoiceShadows/`. SwiftPM executable built with Swift 6 tools. Tests are in `TestsSwift/` and use Swift Testing.
 - Python engine: `runtime/engine.py`, run by `.runtime/venv/bin/python`. The dependency pins are in `runtime/requirements.txt`. `runtime/setup.sh` downloads the model at a pinned revision.
-- Checks: `./scripts/check.sh [--model]` runs `swift test`, `tests/stress_test.py` and `swift build -c release`. With `--model`, it also runs `tests/model_smoke.py`.
-- Version: 1.2.0 (build 3) in `Resources/Info.plist`.
-- Private data lives in `VoiceData/`, `.runtime/` and `dist/`, all ignored by Git. Never commit or quote it.
+- Checks: `./scripts/check.sh [--model]` runs `swift test`, `tests/stress_test.py` and `swift build -c release -Xswiftc -warnings-as-errors`. With `--model`, it also runs `tests/model_smoke.py`. `SWIFT_SCRATCH_PATH` moves build products out of the repo.
+- Install: `scripts/install.sh` (Release, Apple Development for team MJ53Q33F9P or ad hoc, atomic swap into `${INSTALL_DIR:-/Applications}`). `scripts/build-app.sh [--portable] [--output DIR]`.
+- Locations: a checkout build uses `VoiceData/` and `.runtime/` beside the code; any other copy uses `~/Library/Application Support/VoiceShadows/{VoiceData,Runtime}` with the engine bundled in `Contents/Resources/runtime/`. See README "First launch and where things live".
+- Version: 1.3.0 (build 5) in `Resources/Info.plist`.
+- Private data lives in `VoiceData/`, `.runtime/` and `dist/` (all ignored by Git) or in `~/Library/Application Support/VoiceShadows`. Never commit or quote it. Test builds use bundle ID `com.shadowfetch.voiceshadows.cycle2test` and `VOICESHADOWS_ROOT`/`VOICESHADOWS_SUPPORT` pointing at temp folders.
 
 The main log is [docs/LEARNING.md](../docs/LEARNING.md). These files summarize it and point back to it.
