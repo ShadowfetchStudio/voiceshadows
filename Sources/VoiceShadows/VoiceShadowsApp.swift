@@ -14,13 +14,26 @@ enum StudioTab: String, CaseIterable, Identifiable {
     }
 }
 
+enum StudioAppearance: String, CaseIterable {
+    case system = "System", light = "Light", dark = "Dark"
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 @main
 struct VoiceShadowsApp: App {
     @StateObject private var store = WorkspaceStore()
     @StateObject private var recorder = AudioRecorder()
     @StateObject private var player = AudioPlayer()
     @State private var tab = StudioTab.record
-    @AppStorage("appearance") private var appearance = "System"
+    @Environment(\.colorScheme) private var systemScheme
+    @AppStorage("appearance") private var appearance = StudioAppearance.system
 
     var body: some Scene {
         Window("VoiceShadows", id: "studio") {
@@ -35,7 +48,7 @@ struct VoiceShadowsApp: App {
                         Button("Try Again") { Task { await store.openLibrary() } }.buttonStyle(.borderedProminent)
                     }
                 } else if store.libraryReady {
-                    ContentView(tab: $tab)
+                    ContentView(tab: $tab, appearance: $appearance)
                 } else {
                     VStack(spacing: 12) {
                         ProgressView("Opening voice library…")
@@ -46,7 +59,7 @@ struct VoiceShadowsApp: App {
             }
             .task { await store.openLibrary() }
             .environmentObject(store).environmentObject(recorder).environmentObject(player)
-            .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
+            .preferredColorScheme(appearance.colorScheme)
             .frame(minWidth: 900, minHeight: 610)
         }
         .defaultSize(width: 1160, height: 760)
@@ -67,13 +80,17 @@ struct VoiceShadowsApp: App {
         Settings {
             Form {
                 Picker("Appearance", selection: $appearance) {
-                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
+                    ForEach(StudioAppearance.allCases, id: \.self) { Text($0.rawValue) }
                 }.pickerStyle(.segmented)
                 Text("VoiceShadows stores recordings, transcripts and clips in VoiceData on this Mac.")
                     .foregroundStyle(.secondary)
                 Button("Show Library in Finder") { NSWorkspace.shared.open(store.dataRoot) }
                     .disabled(!store.libraryReady)
-            }.formStyle(.grouped).frame(width: 420, height: 190)
+            }
+            .formStyle(.grouped).frame(width: 420, height: 190)
+            // The grouped form can retain the old override if only the title bar
+            // returns to System. Resolve the live app environment for this scene.
+            .preferredColorScheme(appearance.colorScheme ?? systemScheme)
         }
     }
 }
@@ -89,7 +106,7 @@ struct ContentView: View {
     @State private var query = ""
     @State private var drop = false
     @State private var removal: VoiceReference?
-    @AppStorage("appearance") private var appearance = "System"
+    @Binding var appearance: StudioAppearance
 
     var body: some View {
         NavigationSplitView {
@@ -143,8 +160,8 @@ struct ContentView: View {
                     .disabled(recorder.busy).help("Import audio (⌘I)")
                 Menu("Appearance", systemImage: "circle.lefthalf.filled") {
                     Picker("Appearance", selection: $appearance) {
-                        ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-                    }
+                        ForEach(StudioAppearance.allCases, id: \.self) { Text($0.rawValue) }
+                    }.pickerStyle(.inline)
                 }.accessibilityLabel("Appearance").help("Window appearance")
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
             }

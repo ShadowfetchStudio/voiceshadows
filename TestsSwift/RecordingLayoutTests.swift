@@ -17,3 +17,10 @@ import Testing
         }
     }
 }
+
+@Test func studioAppearanceRestoresExistingSettings() {
+    #expect(StudioAppearance.allCases.map(\.rawValue) == ["System", "Light", "Dark"])
+    #expect(StudioAppearance(rawValue: "System")?.colorScheme == nil)
+    #expect(StudioAppearance(rawValue: "Light")?.colorScheme == .light)
+    #expect(StudioAppearance(rawValue: "Dark")?.colorScheme == .dark)
+}

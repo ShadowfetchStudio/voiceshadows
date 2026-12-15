@@ -103,3 +103,9 @@ The new optional quality probe shares reference preparation, output validation a
 | 8-bit Studio Clean | 6 | 0.987680 | 0/98 | 0/98 |
 
 No decodes disagreed across these 30 renders. A three-paragraph run at 0.95× produced 15.293 s with 0.358 s paragraph breaks and zero edits in 49 words. Both model sizes passed offline synthesis checks, including inverted stereo on the 8-bit model, without the tokenizer warning. The default model stayed on bf16. The speaker score comes from the generating model itself. Neither it nor Whisper base.en measures human preference or establishes subjective resemblance. The next comparison should include quiet speech, room noise and listeners who know the voice.
+
+### Application preferences
+
+A cold launch restored the larger reading type and Dark appearance in the studio. The Settings window still opened in Light. Both scenes now use the same appearance choice and the toolbar offers all three modes directly. The first fix left the grouped form dark on a return to System. Recreating the form did not help. Resolving the current system scheme for this window fixed the transition. In the installed build, the form and title bar now change together on System → Dark → System. Restored the original preferences after testing.
+
+The stored values remain System, Light and Dark. The raw-value test and the full check passed with 27 Swift tests. Recheck automatic system changes on a Mac with scheduled dark mode enabled.
