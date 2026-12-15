@@ -1,0 +1,541 @@
+import AppKit
+import AVFoundation
+import Foundation
+import UniformTypeIdentifiers
+
+@MainActor
+final class WorkspaceStore: ObservableObject {
+    @Published var references: [VoiceReference] = []
+    @Published var generatedClips: [GeneratedClip] = []
+    @Published var selectedReferenceId: UUID?
+    @Published var engineReady = false
+    @Published var engineStatusMessage = "Checking local Qwen3-TTS engine…"
+    @Published var isGenerating = false
+    @Published var generationProgress: Double = 0
+    @Published var generationMessage = ""
+    @Published var isTranscribing = false
+    @Published var statusBanner: String?
+    @Published var errorBanner: String?
+
+    let projectRoot: URL
+    let dataRoot: URL
+    let referencesDir: URL
+    let outputsDir: URL
+    let runtimeDir: URL
+    let engineScriptURL: URL
+    let setupScriptURL: URL
+    private let libraryFileURL: URL
+
+    private var activeProcess: Process?
+
+    init() {
+        let root = WorkspaceStore.resolveProjectRoot()
+        self.projectRoot = root
+        self.dataRoot = root.appendingPathComponent("VoiceData", isDirectory: true)
+        self.referencesDir = dataRoot.appendingPathComponent("references", isDirectory: true)
+        self.outputsDir = dataRoot.appendingPathComponent("outputs", isDirectory: true)
+        self.runtimeDir = root.appendingPathComponent(".runtime", isDirectory: true)
+        self.engineScriptURL = root.appendingPathComponent("runtime/engine.py")
+        self.setupScriptURL = root.appendingPathComponent("runtime/setup.sh")
+        self.libraryFileURL = dataRoot.appendingPathComponent("library.json")
+
+        let fm = FileManager.default
+        try? fm.createDirectory(at: referencesDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: outputsDir, withIntermediateDirectories: true)
+
+        loadLibrary()
+        checkEngineStatus()
+    }
+
+    static func resolveProjectRoot() -> URL {
+        let fm = FileManager.default
+        if let env = ProcessInfo.processInfo.environment["VOICESHADOWS_ROOT"], !env.isEmpty {
+            return URL(fileURLWithPath: env, isDirectory: true)
+        }
+        let defaultWorkspace = URL(fileURLWithPath: "/Volumes/NVME1TB/AI-Workspace/projects/voiceshadows", isDirectory: true)
+        if fm.fileExists(atPath: defaultWorkspace.appendingPathComponent("runtime/engine.py").path) {
+            return defaultWorkspace
+        }
+        let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        if fm.fileExists(atPath: bundleParent.appendingPathComponent("runtime/engine.py").path) {
+            return bundleParent
+        }
+        return defaultWorkspace
+    }
+
+    var selectedReference: VoiceReference? {
+        get { references.first(where: { $0.id == selectedReferenceId }) }
+        set {
+            guard let newValue, let idx = references.firstIndex(where: { $0.id == newValue.id }) else { return }
+            references[idx] = newValue
+            saveLibrary()
+        }
+    }
+
+    func audioURL(for reference: VoiceReference) -> URL {
+        referencesDir.appendingPathComponent(reference.audioFilename)
+    }
+
+    func audioURL(for clip: GeneratedClip) -> URL {
+        outputsDir.appendingPathComponent(clip.audioFilename)
+    }
+
+    func checkEngineStatus() {
+        let fm = FileManager.default
+        let python = runtimeDir.appendingPathComponent("venv/bin/python")
+        let ready = runtimeDir.appendingPathComponent("ready.json")
+        let config = runtimeDir.appendingPathComponent("model/config.json")
+
+        if fm.isExecutableFile(atPath: python.path),
+           fm.fileExists(atPath: ready.path),
+           fm.fileExists(atPath: config.path),
+           fm.fileExists(atPath: engineScriptURL.path) {
+            engineReady = true
+            engineStatusMessage = "Qwen3-TTS 1.7B Base (bf16 · Apple Silicon MLX) Ready"
+        } else {
+            engineReady = false
+            engineStatusMessage = "Local MLX engine not initialized. Run runtime/setup.sh."
+        }
+    }
+
+    func makeNewRecordingURL() -> URL {
+        let filename = "take-\(UUID().uuidString.prefix(8).lowercased()).wav"
+        return referencesDir.appendingPathComponent(filename)
+    }
+
+    func registerRecordedTake(url: URL, script: CalibrationScript) {
+        errorBanner = nil
+        do {
+            let analysis = try Self.analyzeWAV(at: url)
+            let count = references.filter { $0.source == .recorded }.count + 1
+            let ref = VoiceReference(
+                id: UUID(),
+                name: "\(script.title) — Take \(count)",
+                audioFilename: url.lastPathComponent,
+                transcript: script.text,
+                source: .recorded,
+                duration: analysis.duration,
+                sampleRate: analysis.sampleRate,
+                channels: analysis.channels,
+                peakDb: analysis.peakDb,
+                rmsDb: analysis.rmsDb,
+                clipped: analysis.clipped,
+                trimStart: 0,
+                trimEnd: 0,
+                scriptTitle: script.title,
+                createdAt: Date()
+            )
+            references.insert(ref, at: 0)
+            selectedReferenceId = ref.id
+            saveLibrary()
+            statusBanner = "Saved studio take (\(String(format: "%.1f", analysis.duration))s, peak \(String(format: "%.1f", analysis.peakDb)) dBFS)."
+        } catch {
+            errorBanner = "Could not inspect recording: \(error.localizedDescription)"
+        }
+    }
+
+    func presentImportWAVPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Import WAV Reference for Voice Cloning"
+        panel.message = "Select one or more clean WAV recordings of your voice (12–25 seconds is ideal; longer files can be trimmed in VoiceShadows)."
+        panel.allowedContentTypes = [.wav, .aiff, .audio]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                importAudioFile(from: url)
+            }
+        }
+    }
+
+    func importAudioFile(from sourceURL: URL) {
+        errorBanner = nil
+        let didAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let destFilename = "import-\(UUID().uuidString.prefix(8).lowercased()).wav"
+        let destURL = referencesDir.appendingPathComponent(destFilename)
+
+        do {
+            if sourceURL.pathExtension.lowercased() == "wav" {
+                try FileManager.default.copyItem(at: sourceURL, to: destURL)
+            } else {
+                try Self.convertToWAV(inputURL: sourceURL, outputURL: destURL)
+            }
+
+            let analysis = try Self.analyzeWAV(at: destURL)
+            let defaultTrimEnd = analysis.duration > 45.0 ? 22.0 : 0.0
+            let ref = VoiceReference(
+                id: UUID(),
+                name: baseName,
+                audioFilename: destFilename,
+                transcript: "",
+                source: .imported,
+                duration: analysis.duration,
+                sampleRate: analysis.sampleRate,
+                channels: analysis.channels,
+                peakDb: analysis.peakDb,
+                rmsDb: analysis.rmsDb,
+                clipped: analysis.clipped,
+                trimStart: 0,
+                trimEnd: defaultTrimEnd,
+                scriptTitle: nil,
+                createdAt: Date()
+            )
+            references.insert(ref, at: 0)
+            selectedReferenceId = ref.id
+            saveLibrary()
+            statusBanner = "Imported \"\(baseName)\" (\(String(format: "%.1f", analysis.duration))s). Click Auto-Transcribe or enter its exact transcript."
+        } catch {
+            errorBanner = "Failed to import \(sourceURL.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    func autoTranscribeSelected() {
+        guard let ref = selectedReference else { return }
+        let url = audioURL(for: ref)
+        isTranscribing = true
+        errorBanner = nil
+        statusBanner = "Transcribing reference audio on-device…"
+
+        Task {
+            do {
+                let text = try await OnDeviceTranscriber.transcribe(url: url)
+                await MainActor.run {
+                    if let idx = self.references.firstIndex(where: { $0.id == ref.id }) {
+                        self.references[idx].transcript = text
+                        self.saveLibrary()
+                    }
+                    self.isTranscribing = false
+                    self.statusBanner = "Auto-transcription complete. Review and fix any word mismatches for peak cloning accuracy."
+                }
+            } catch {
+                await MainActor.run {
+                    self.isTranscribing = false
+                    self.errorBanner = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func deleteReference(_ ref: VoiceReference) {
+        try? FileManager.default.removeItem(at: audioURL(for: ref))
+        references.removeAll(where: { $0.id == ref.id })
+        if selectedReferenceId == ref.id {
+            selectedReferenceId = references.first?.id
+        }
+        saveLibrary()
+    }
+
+    func deleteClip(_ clip: GeneratedClip) {
+        try? FileManager.default.removeItem(at: audioURL(for: clip))
+        generatedClips.removeAll(where: { $0.id == clip.id })
+        saveLibrary()
+    }
+
+    func exportClip(_ clip: GeneratedClip) {
+        let panel = NSSavePanel()
+        panel.title = "Export 48 kHz 24-bit Cloned WAV"
+        panel.allowedContentTypes = [.wav]
+        panel.nameFieldStringValue = "VoiceShadows-\(clip.referenceName.replacingOccurrences(of: " ", with: "_")).wav"
+        if panel.runModal() == .OK, let dest = panel.url {
+            do {
+                let fm = FileManager.default
+                if fm.fileExists(atPath: dest.path) {
+                    try fm.removeItem(at: dest)
+                }
+                try fm.copyItem(at: audioURL(for: clip), to: dest)
+                statusBanner = "Exported WAV to \(dest.lastPathComponent)."
+            } catch {
+                errorBanner = "Export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func generateSpeech(scriptText: String, settings: SynthesisSettings) {
+        guard let ref = selectedReference else {
+            errorBanner = "Select or record a voice reference first."
+            return
+        }
+        guard ref.hasTranscript else {
+            errorBanner = "Add the exact verbatim transcript for \"\(ref.name)\" before cloning."
+            return
+        }
+        guard ref.isDurationValid else {
+            errorBanner = "Reference audio segment must be between 3 and 45 seconds (adjust Trim Start / End if needed)."
+            return
+        }
+        let cleanedScript = scriptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedScript.isEmpty else {
+            errorBanner = "Enter the script you want your cloned voice to speak."
+            return
+        }
+        guard engineReady else {
+            errorBanner = engineStatusMessage
+            return
+        }
+
+        errorBanner = nil
+        statusBanner = nil
+        isGenerating = true
+        generationProgress = 0.04
+        generationMessage = "Starting local MLX voice engine…"
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("voiceshadows-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let transcriptURL = tempDir.appendingPathComponent("transcript.txt")
+        let scriptURL = tempDir.appendingPathComponent("script.txt")
+        let outputFilename = "clone-\(UUID().uuidString.prefix(8).lowercased()).wav"
+        let outputURL = outputsDir.appendingPathComponent(outputFilename)
+
+        do {
+            try ref.transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
+            try cleanedScript.write(to: scriptURL, atomically: true, encoding: .utf8)
+        } catch {
+            isGenerating = false
+            errorBanner = "Failed to prepare script files: \(error.localizedDescription)"
+            return
+        }
+
+        let pythonURL = runtimeDir.appendingPathComponent("venv/bin/python")
+        var args = [
+            engineScriptURL.path,
+            "--reference", audioURL(for: ref).path,
+            "--transcript-file", transcriptURL.path,
+            "--script-file", scriptURL.path,
+            "--output", outputURL.path,
+            "--runtime-dir", runtimeDir.path,
+            "--trim-start", String(format: "%.2f", ref.trimStart),
+            "--trim-end", String(format: "%.2f", ref.trimEnd),
+            "--temperature", String(format: "%.2f", settings.temperature),
+            "--top-p", String(format: "%.2f", settings.topP),
+            "--repetition-penalty", String(format: "%.2f", settings.repetitionPenalty),
+            "--speed", String(format: "%.2f", settings.speed)
+        ]
+        if settings.cleanAudio {
+            args.append("--clean-audio")
+        }
+        if let seed = Int(settings.seedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            args.append(contentsOf: ["--seed", "\(seed)"])
+        }
+
+        let process = Process()
+        process.executableURL = pythonURL
+        process.arguments = args
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        self.activeProcess = process
+
+        let refSnapshot = ref
+        let presetLabel = settings.preset.rawValue
+
+        Task.detached(priority: .userInitiated) {
+            var lastError: String?
+            do {
+                try process.run()
+                let handle = stdoutPipe.fileHandleForReading
+                var buffer = Data()
+
+                while true {
+                    let chunk = handle.availableData
+                    if chunk.isEmpty { break }
+                    buffer.append(chunk)
+                    while let range = buffer.firstRange(of: Data([0x0A])) {
+                        let lineData = buffer.subdata(in: 0..<range.lowerBound)
+                        buffer.removeSubrange(0..<range.upperBound)
+                        if let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                           let kind = obj["type"] as? String {
+                            if kind == "progress" {
+                                let completed = obj["completed"] as? Int ?? 0
+                                let total = max(obj["total"] as? Int ?? 1, 1)
+                                let msg = obj["message"] as? String ?? "Synthesizing…"
+                                let pct = max(0.05, min(1.0, Double(completed) / Double(total)))
+                                await MainActor.run {
+                                    self.generationProgress = pct
+                                    self.generationMessage = msg
+                                }
+                            } else if kind == "error" {
+                                lastError = obj["message"] as? String
+                            }
+                        }
+                    }
+                }
+
+                process.waitUntilExit()
+                let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                try? FileManager.default.removeItem(at: tempDir)
+
+                let exitCode = process.terminationStatus
+                await MainActor.run {
+                    self.activeProcess = nil
+                    self.isGenerating = false
+                    if exitCode == 0, FileManager.default.fileExists(atPath: outputURL.path) {
+                        let dur = (try? Self.analyzeWAV(at: outputURL).duration) ?? 0
+                        let clip = GeneratedClip(
+                            id: UUID(),
+                            referenceId: refSnapshot.id,
+                            referenceName: refSnapshot.name,
+                            scriptText: cleanedScript,
+                            audioFilename: outputFilename,
+                            duration: dur,
+                            presetLabel: presetLabel,
+                            createdAt: Date()
+                        )
+                        self.generatedClips.insert(clip, at: 0)
+                        self.saveLibrary()
+                        self.generationProgress = 1.0
+                        self.generationMessage = "Done"
+                        self.statusBanner = "Cloned voice generated (\(String(format: "%.1f", dur))s · 48 kHz 24-bit WAV)."
+                    } else if exitCode == 130 || exitCode == 15 {
+                        self.statusBanner = "Generation cancelled."
+                    } else {
+                        self.errorBanner = lastError ?? (errText.isEmpty ? "Voice generation failed (exit code \(exitCode))." : String(errText.suffix(400)))
+                    }
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: tempDir)
+                await MainActor.run {
+                    self.activeProcess = nil
+                    self.isGenerating = false
+                    self.errorBanner = "Could not launch voice engine: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func cancelGeneration() {
+        activeProcess?.terminate()
+    }
+
+    // MARK: - Persistence
+
+    private struct LibrarySnapshot: Codable {
+        var references: [VoiceReference]
+        var generatedClips: [GeneratedClip]
+        var selectedReferenceId: UUID?
+    }
+
+    func saveLibrary() {
+        let snap = LibrarySnapshot(
+            references: references,
+            generatedClips: generatedClips,
+            selectedReferenceId: selectedReferenceId
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(snap) {
+            try? data.write(to: libraryFileURL, options: .atomic)
+        }
+    }
+
+    private func loadLibrary() {
+        guard let data = try? Data(contentsOf: libraryFileURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let snap = try? decoder.decode(LibrarySnapshot.self, from: data) {
+            self.references = snap.references.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
+            self.generatedClips = snap.generatedClips.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
+            self.selectedReferenceId = snap.selectedReferenceId ?? self.references.first?.id
+        }
+    }
+
+    // MARK: - Audio Inspection & Conversion
+
+    nonisolated static func analyzeWAV(at url: URL) throws -> AudioAnalysis {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        let sampleRate = Int(format.sampleRate)
+        let channels = Int(format.channelCount)
+        let duration = Double(file.length) / max(format.sampleRate, 1)
+
+        var peak: Float = 0
+        var sumSq: Double = 0
+        var totalSamples: Int = 0
+        let chunkFrames: AVAudioFrameCount = 32_768
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames) else {
+            return AudioAnalysis(duration: duration, sampleRate: sampleRate, channels: channels, peakDb: -60, rmsDb: -60, clipped: false, notes: [])
+        }
+
+        while file.framePosition < file.length {
+            let remaining = AVAudioFrameCount(min(AVAudioFramePosition(chunkFrames), file.length - file.framePosition))
+            try file.read(into: buffer, frameCount: remaining)
+            let n = Int(buffer.frameLength)
+            if n == 0 { break }
+            if let data = buffer.floatChannelData {
+                for i in 0..<n {
+                    var mono: Float = 0
+                    for ch in 0..<channels {
+                        mono += data[ch][i]
+                    }
+                    mono /= Float(max(channels, 1))
+                    let a = abs(mono)
+                    if a > peak { peak = a }
+                    sumSq += Double(mono * mono)
+                    totalSamples += 1
+                }
+            }
+        }
+
+        let rms = totalSamples > 0 ? sqrt(sumSq / Double(totalSamples)) : 0
+        let peakDb = peak > 1e-6 ? Double(20 * log10(peak)) : -96.0
+        let rmsDb = rms > 1e-6 ? 20 * log10(rms) : -96.0
+        return AudioAnalysis(
+            duration: duration,
+            sampleRate: sampleRate,
+            channels: channels,
+            peakDb: peakDb,
+            rmsDb: rmsDb,
+            clipped: peak >= 0.99,
+            notes: []
+        )
+    }
+
+    nonisolated static func convertToWAV(inputURL: URL, outputURL: URL) throws {
+        let inputFile = try AVAudioFile(forReading: inputURL)
+        let inputFormat = inputFile.processingFormat
+        let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            throw NSError(domain: "VoiceShadows", code: 10, userInfo: [NSLocalizedDescriptionKey: "Unsupported audio format."])
+        }
+        let wavSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48_000.0,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 24,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        let outputFile = try AVAudioFile(forWriting: outputURL, settings: wavSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let bufferCapacity: AVAudioFrameCount = 16_384
+        guard let inBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: bufferCapacity) else { return }
+
+        while inputFile.framePosition < inputFile.length {
+            try inputFile.read(into: inBuffer)
+            if inBuffer.frameLength == 0 { break }
+            let ratio = targetFormat.sampleRate / inputFormat.sampleRate
+            let outCap = AVAudioFrameCount(Double(inBuffer.frameLength) * ratio) + 64
+            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else { break }
+            var convError: NSError?
+            var supplied = false
+            converter.convert(to: outBuffer, error: &convError) { _, status in
+                if supplied {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                status.pointee = .haveData
+                return inBuffer
+            }
+            if let convError { throw convError }
+            if outBuffer.frameLength > 0 {
+                try outputFile.write(from: outBuffer)
+            }
+        }
+    }
+}

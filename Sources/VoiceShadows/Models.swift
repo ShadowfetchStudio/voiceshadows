@@ -1,0 +1,173 @@
+import Foundation
+
+enum ReferenceSource: String, Codable {
+    case recorded
+    case imported
+}
+
+struct CalibrationScript: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let badge: String
+    let estimatedSeconds: Int
+    let phoneticFocus: String
+    let enunciationTip: String
+    let text: String
+
+    static let all: [CalibrationScript] = [
+        CalibrationScript(
+            id: "master-enunciation",
+            title: "Master Enunciation Calibration",
+            badge: "Recommended",
+            estimatedSeconds: 18,
+            phoneticFocus: "All major English diphthongs, voiced/unvoiced pairs (p/b, t/d, k/g, f/v, s/z, sh/zh, th), dense consonant clusters (strengths, prism, breadth), and 4 intonation contours.",
+            enunciationTip: "Speak naturally 6–8 inches off-axis from your mic. Let the question rise naturally and pause briefly at the dash.",
+            text: "When the crisp morning sunlight strikes glass prisms, vivid shades of azure, gold, and crimson shimmer through the quiet studio. Can you measure the exact rhythm, breadth, and strengths of a human voice? Pause briefly, breathe easily, and speak with warm, clear precision—every subtle inflection truly matters!"
+        ),
+        CalibrationScript(
+            id: "rainbow-passage",
+            title: "The Rainbow Passage (Core)",
+            badge: "Speech Pathology Gold Standard",
+            estimatedSeconds: 22,
+            phoneticFocus: "Fairbanks phonetic standard covering North American English vowel transitions, liquids (r/l), and smooth conversational coarticulation.",
+            enunciationTip: "Read smoothly like narrating a documentary. Keep your pacing steady and avoid over-pronouncing individual words.",
+            text: "When the sunlight strikes raindrops in the air, they act like a prism and form a rainbow. The rainbow is a division of white light into many beautiful colors. These take the shape of a long round arch, with its path high above, and its two ends apparently beyond the horizon. There is, according to legend, a boiling pot of gold at one end."
+        ),
+        CalibrationScript(
+            id: "harvard-list-1",
+            title: "Harvard Sentences (IEEE List 1)",
+            badge: "Phoneme Frequency Standard",
+            estimatedSeconds: 24,
+            phoneticFocus: "IEEE-engineered sentences matching exact statistical English phoneme frequency, crisp plosives, and clean sentence endings.",
+            enunciationTip: "Leave a brief, natural breath between sentences so the model learns your clean cadence drops.",
+            text: "The birch canoe slid on the smooth planks. Glue the sheet to the dark blue background. It's easy to tell the depth of a well. These days a chicken leg is a rare dish. Rice is often served in round bowls. The juice of lemons makes fine punch."
+        ),
+        CalibrationScript(
+            id: "grandfather-passage",
+            title: "The Grandfather Passage",
+            badge: "Consonant Clusters",
+            estimatedSeconds: 22,
+            phoneticFocus: "Hard consonant clusters, nasal-to-plosive transitions, vocal stability, and warm storytelling cadence.",
+            enunciationTip: "Keep a relaxed jaw and clear final consonants ('ninety-three', 'swiftly', 'frock coat', 'venerable').",
+            text: "You wish to know all about my grandfather. Well, he is nearly ninety-three years old, yet he still thinks as swiftly as ever. He dresses himself in an old black frock coat, usually with several buttons missing. A long beard hangs from his face, down to his chest, giving him a venerable appearance."
+        ),
+        CalibrationScript(
+            id: "expressive-prosody",
+            title: "Expressive & Prosody Calibration",
+            badge: "Dynamic Range",
+            estimatedSeconds: 18,
+            phoneticFocus: "Prevents monotone cloning by capturing curiosity, natural emphasis, subtle pauses, and confident studio delivery.",
+            enunciationTip: "Lean into the opening question and smile slightly on the closing line so the clone captures natural warmth.",
+            text: "Wait—did you hear how clean that studio recording sounded? That's the difference a calm, natural cadence makes. Instead of rushing through the syllables, let each phrase land with confidence, warmth, and effortless clarity. Once the model captures your true rhythm, every sentence sounds unmistakably like you."
+        )
+    ]
+
+    static let testComparisonScript = """
+    Testing VoiceShadows enunciation across crisp consonants, subtle vowels, and natural rhythm. Notice how the sixth bright prism shimmers across the studio desk—can you hear the warmth, clarity, and effortless pacing in every phrase? When a voice clone captures your true timbre, even complex technical words sound completely natural.
+    """
+}
+
+struct VoiceReference: Identifiable, Codable, Hashable {
+    var id: UUID
+    var name: String
+    var audioFilename: String
+    var transcript: String
+    var source: ReferenceSource
+    var duration: Double
+    var sampleRate: Int
+    var channels: Int
+    var peakDb: Double
+    var rmsDb: Double
+    var clipped: Bool
+    var trimStart: Double
+    var trimEnd: Double
+    var scriptTitle: String?
+    var createdAt: Date
+
+    var effectiveDuration: Double {
+        let end = trimEnd > 0 ? min(trimEnd, duration) : duration
+        return max(0, end - max(0, trimStart))
+    }
+
+    var isDurationIdeal: Bool {
+        effectiveDuration >= 10.0 && effectiveDuration <= 28.0
+    }
+
+    var isDurationValid: Bool {
+        effectiveDuration >= 3.0 && effectiveDuration <= 45.0
+    }
+
+    var hasTranscript: Bool {
+        !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var isReadyForCloning: Bool {
+        isDurationValid && hasTranscript
+    }
+}
+
+struct GeneratedClip: Identifiable, Codable, Hashable {
+    var id: UUID
+    var referenceId: UUID
+    var referenceName: String
+    var scriptText: String
+    var audioFilename: String
+    var duration: Double
+    var presetLabel: String
+    var createdAt: Date
+}
+
+enum SynthesisPreset: String, CaseIterable, Identifiable {
+    case precision = "Precision Enunciation"
+    case balanced = "Balanced Studio"
+    case expressive = "Expressive"
+
+    var id: String { rawValue }
+
+    var temperature: Double {
+        switch self {
+        case .precision: return 0.55
+        case .balanced: return 0.68
+        case .expressive: return 0.82
+        }
+    }
+
+    var repetitionPenalty: Double {
+        switch self {
+        case .precision: return 1.08
+        case .balanced: return 1.05
+        case .expressive: return 1.03
+        }
+    }
+}
+
+struct SynthesisSettings {
+    var preset: SynthesisPreset = .precision
+    var temperature: Double = 0.55
+    var topP: Double = 0.90
+    var repetitionPenalty: Double = 1.08
+    var speed: Double = 1.0
+    var cleanAudio: Bool = true
+    var seedText: String = ""
+
+    mutating func apply(_ preset: SynthesisPreset) {
+        self.preset = preset
+        self.temperature = preset.temperature
+        self.repetitionPenalty = preset.repetitionPenalty
+    }
+}
+
+struct AudioAnalysis: Codable {
+    let duration: Double
+    let sampleRate: Int
+    let channels: Int
+    let peakDb: Double
+    let rmsDb: Double
+    let clipped: Bool
+    let notes: [String]
+}
+
+struct AudioInputDevice: Identifiable, Hashable {
+    let id: UInt32
+    let name: String
+}
