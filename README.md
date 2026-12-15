@@ -1,29 +1,34 @@
 # VoiceShadows
 
-High-fidelity, 100% local voice cloning studio for Apple Silicon Macs, powered by **Qwen3-TTS 1.7B Base (bf16)** on **MLX Audio**.
+A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
 
-## Features
-- **Researched Phonetically Balanced Calibration Scripts:** Built-in teleprompter with 5 engineered enunciation scripts (*Master Enunciation Calibration*, *The Rainbow Passage*, *Harvard Sentences IEEE List 1*, *The Grandfather Passage*, and *Expressive Prosody*) designed to maximize phoneme, consonant-cluster, diphthong, and intonation coverage in the optimal 12–25s window.
-- **Studio Recording Deck:** Live microphone selection, 48 kHz 24-bit mono WAV recording, real-time dBFS level meter, live waveform, and clipping detection.
-- **WAV and MP3 Import & Trimming:** Import existing `.wav` or `.mp3` (or `.aiff`/`.m4a`/`.flac`) voice recordings via file picker or drag-and-drop, preview and trim long recordings to their cleanest 12–25s window, and auto-transcribe on-device with macOS Speech Recognition.
-- **Precision Voice Cloning Controls:** Precision Enunciation / Balanced / Expressive presets, temperature/stability, speed, deterministic seed, 75 Hz studio rumble filter, and 48 kHz 24-bit PCM WAV export.
+Use your own voice or recordings you have permission to use. Review and label synthetic speech before sharing it.
 
-## Build & Setup
+## Build and run
+
+Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https://docs.astral.sh/uv/). From the repository root, run
+
 ```bash
-# 1. Initialize local MLX runtime & Qwen3-TTS 1.7B Base weights (once)
 ./runtime/setup.sh
-
-# 2. Build & sign VoiceShadows.app
 ./scripts/build-app.sh release
-
-# 3. Launch
 open dist/VoiceShadows.app
 ```
 
-See [docs/ENUNCIATION_SCRIPTS.md](docs/ENUNCIATION_SCRIPTS.md) for the complete researched enunciation script guide.
+Setup downloads dependencies and model weights. It chooses bf16 on Macs with at least 16 GB of memory and 8-bit weights otherwise. You can also choose `./runtime/setup.sh 8bit` or `./runtime/setup.sh bf16`. Keep the app in `dist/` so it can find the runtime and voice library. For a different project location, set `VOICESHADOWS_ROOT` to its absolute path when launching.
 
-## Local checks and upgrades
+Generation runs locally. VoiceShadows stores recordings, transcripts, scripts and exported takes in the checkout’s ignored `VoiceData/` directory. Back this up before moving or removing the checkout. The downloaded runtime is in `.runtime/`. The app only uses on-device English speech recognition. If recognition is unavailable, type the transcript.
 
-Use macOS 15 or later on Apple silicon with Xcode and uv. Setup downloads dependencies and weights. The speed control uses the local FFmpeg binary supplied by imageio-ffmpeg. For a configured checkout missing this dependency, run `uv pip install --python .runtime/venv/bin/python -r runtime/requirements.txt`.
+## Studio tour
 
-Run `./scripts/check.sh` for regression tests and a release build, or `./scripts/check.sh --model` to include local synthesis. See the [learning log](docs/LEARNING.md) for measurements and checks to carry forward. When on-device English speech recognition is unavailable, enter a transcript manually.
+| Page | Shortcut | What you can do |
+| --- | --- | --- |
+| Record | ⌘1 | Pick one of [five passages](docs/ENUNCIATION_SCRIPTS.md) or write your own. Adjust reading size, select a microphone, and watch the level and clipping indicators. Press ⌘R to start or stop. |
+| Voice Editor | ⌘2 | Drag the waveform boundaries or enter times in seconds. Preview the segment and match its transcript word for word. Aim for 12–25 seconds within the 3–45 second limit. |
+| Create Speech | ⌘3 | Write a script, compare presets and adjust speed, temperature, sampling and seed. Press ⌘Return to generate. Duration estimates assume 150 words per minute. |
+| Clips | ⌘4 | Search by voice, text or preset. Sort by duration, scrub playback, reuse a script or export a WAV. New clips also store generation settings for reuse with the current version of the original voice. |
+
+Use ⌘I or drag in WAV, MP3, AIFF, M4A or FLAC audio. Switch between System, Light and Dark in the toolbar. Removing a library item moves its audio to Trash and removes its metadata from the library.
+
+## Regression checks
+
+Run `./scripts/check.sh` after setup for Swift tests, Python audio checks and a release build. Use `./scripts/check.sh --model` for an additional synthesis test with a synthetic macOS voice. The checks use temporary audio and a bundled LibriVox MP3 fixture. See the [learning log](docs/LEARNING.md) for measurements and follow-up checks.

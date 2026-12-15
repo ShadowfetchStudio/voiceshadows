@@ -13,3 +13,15 @@ Run `./scripts/check.sh` after setup for Swift tests, Python stress tests and th
 | Verbose model logs could fill stderr while the app waited on stdout. | Drain both pipes concurrently and keep the last 4 KiB of diagnostics. Release build passed. | Simulate a noisy child process and cancellation in the Swift test suite. |
 
 The model emitted a Transformers configuration warning while loading qwen3_tts. Generation succeeded. Repeat the integration check on model or library upgrades. Audio format checks cannot assess intelligibility or resemblance.
+
+## 1.1.0 studio review
+
+| Observation | Change and evidence | Next check |
+| --- | --- | --- |
+| The fifth passage was partly hidden even at 1,409 pixels wide. | Replaced the strip with a menu, added custom text and kept transport controls below the scrolling reader. Inspected light and dark appearance. | Check increased reading sizes with live microphone permission changes. |
+| Numeric trim controls gave no view of speech boundaries. | Dragging to 1.02 s on a 4.87 s synthetic source showed 3.85 s selected. A regression checks right-channel peaks across read buffers. Moved edge grips inside the canvas after visual review. | Compare long stereo sources and keyboard-only trimming. |
+| Slider ticks crowded the controls. Invalid seeds silently became random. | Switched to continuous sliders with rounded values. Tested invalid seed feedback and generated a seeded Expressive clip. | Check VoiceOver navigation. |
+| History was below the composer and did not save settings. | Verified search reset, script replacement confirmation, background progress and navigation to Clips. The UI produced 1.7 s and 1.5 s clips using synthetic audio. Tests cover old clips and settings round trips. | Finish testing full settings restoration in the UI after the automation session reset. Reuse references the current voice and trim. |
+| A fixed project path could select the wrong library. | Resolve the build location after the explicit root override. Keep builds in dist. | Test a fresh checkout on a second Mac. |
+
+Seven Swift tests, Python stress checks, release build and model test passed. The smoke test yielded 1.477 s of mono 48 kHz PCM24 audio. The Transformers warning persists. Live recording and subjective listening remain untested.
