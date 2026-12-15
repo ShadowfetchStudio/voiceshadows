@@ -87,3 +87,19 @@ A clipped sample at the end of a trim shorter than a full 100 ms analysis block 
 ### Mic result sizing
 
 The signed window exposed a layout failure even though the previous meter tests passed. A zero-width minimum-size proposal made the digital silence message 1,074 points tall and pushed the controls off screen. The advice now has a minimum wrapping width. A SwiftUI rendering test exercises no frames, silence, healthy input and clipping at minimum, narrow and normal widths. All four cases failed before the change and passed afterward. The full model check passed with 26 Swift tests. The installed app showed the four-second silence warning and both buttons in light and dark appearances without creating a take. Recheck localized guidance and larger system fonts when adding translations.
+
+### Installed validation and repeatable quality comparison
+
+The signed application opened the isolated library on the project drive after the earlier access delay. A deliberately damaged library stayed intact. After fixing the synthetic metadata, Try Again reopened the library. Import through the native file picker preserved a 97.2 s stereo MP3 at 44.1 kHz. The app and Python both suggested 42.7–60.7 s. Auto and Off selected the expected enhancement settings. After a fresh launch, restoring and regenerating a synthetic clip in the other build produced the same 72,960 frames byte for byte. The installed application also launched with its normal workspace and no override.
+
+The new optional quality probe shares reference preparation, output validation and mastering with the app. It renders two synthetic macOS voices at three matched seeds. A first 8-bit run using forced greedy timestamp decoding added 126 spurious words to one 5.35 s file. On the identical WAV, both plain greedy transcription and the standard timestamped decoder with fallback matched the prompt. The probe reports these two comparisons separately and counts disagreements. A regression exercises the repeated-word case.
+
+| Model and reference processing | Renders | Mean speaker cosine | Plain word edits | Timestamped word edits |
+| --- | ---: | ---: | ---: | ---: |
+| bf16 Studio Clean | 6 | 0.987204 | 0/98 | 0/98 |
+| bf16 raw | 6 | 0.988162 | 0/98 | 0/98 |
+| bf16 Studio Clean with MP3 emphasis | 6 | 0.987077 | 0/98 | 0/98 |
+| bf16 Studio Clean with penalty 1.70 | 6 | 0.987275 | 0/98 | 0/98 |
+| 8-bit Studio Clean | 6 | 0.987680 | 0/98 | 0/98 |
+
+No decodes disagreed across these 30 renders. A three-paragraph run at 0.95× produced 15.293 s with 0.358 s paragraph breaks and zero edits in 49 words. Both model sizes passed offline synthesis checks, including inverted stereo on the 8-bit model, without the tokenizer warning. The default model stayed on bf16. The speaker score comes from the generating model itself. Neither it nor Whisper base.en measures human preference or establishes subjective resemblance. The next comparison should include quiet speech, room noise and listeners who know the voice.

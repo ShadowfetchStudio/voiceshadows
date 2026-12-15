@@ -464,6 +464,48 @@ def load_voice_model(model_path: Path):
     return model
 
 
+def resample_audio(samples, rate, target):
+    if rate == target:
+        return samples
+    import numpy as np
+    from scipy.signal import resample_poly
+
+    common = math.gcd(rate, target)
+    return resample_poly(samples, target // common, rate // common).astype(np.float32)
+
+
+def prepare_reference(source, rate, *, clean, enhance):
+    validate_reference(source, rate)
+    if clean or enhance:
+        source = condition_reference_audio(source, rate, mp3_optimize=enhance)
+    source = resample_audio(source, rate, MODEL_SAMPLE_RATE)
+    validate_reference(source, MODEL_SAMPLE_RATE)
+    return source
+
+
+def render_chunk(results, index, speed):
+    """Use identical output checks and mastering in the app and quality comparison."""
+    import numpy as np
+
+    pieces = []
+    rate = MODEL_SAMPLE_RATE
+    for result in results:
+        if result.token_count >= TOKEN_LIMIT:
+            raise ValueError(f"Part {index} ran too long. Try breaking up that sentence.")
+        rate = result.sample_rate
+        pieces.append(np.asarray(result.audio, dtype=np.float32).reshape(-1))
+
+    if not pieces:
+        raise ValueError(f"Part {index} produced no audio. Check the script or try again.")
+    samples = np.concatenate(pieces)
+    if samples.size == 0 or not np.isfinite(samples).all() or np.max(np.abs(samples)) < 0.0001:
+        raise ValueError(f"Part {index} produced silent audio. Check the reference transcript or try again.")
+
+    samples = resample_audio(samples, rate, EXPORT_SAMPLE_RATE)
+    samples = adjust_speed(samples, EXPORT_SAMPLE_RATE, speed)
+    return master_output_chunk(samples, EXPORT_SAMPLE_RATE)
+
+
 def synthesize(args) -> None:
     runtime_dir = args.runtime_dir.resolve()
     model_path = runtime_dir / "model"
@@ -494,20 +536,11 @@ def synthesize(args) -> None:
         if len(transcript) > 2_500:
             raise ValueError("Keep the reference transcript to 2,500 characters or fewer.")
         source, source_rate = read_segment(args.reference, args.trim_start, args.trim_end)
-        validate_reference(source, source_rate)
+        mp3_opt = should_enhance_mp3(args.reference, args.mp3_optimize)
+        source = prepare_reference(source, source_rate, clean=args.clean_audio, enhance=mp3_opt)
 
         import numpy as np
         import soundfile as sf
-        from scipy.signal import resample_poly
-
-        mp3_opt = should_enhance_mp3(args.reference, args.mp3_optimize)
-        if args.clean_audio or mp3_opt:
-            source = condition_reference_audio(source, source_rate, mp3_optimize=mp3_opt)
-
-        if source_rate != MODEL_SAMPLE_RATE:
-            common = math.gcd(source_rate, MODEL_SAMPLE_RATE)
-            source = resample_poly(source, MODEL_SAMPLE_RATE // common, source_rate // common).astype(np.float32)
-        validate_reference(source, MODEL_SAMPLE_RATE)
         emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
         import mlx.core as mx
 
@@ -541,26 +574,8 @@ def synthesize(args) -> None:
                         message=f"Synthesizing part {index} of {len(chunks)}…",
                     )
 
-                    pieces = []
-                    rate = MODEL_SAMPLE_RATE
-                    for result in model.generate(text=chunk, **gen_kwargs):
-                        if result.token_count >= TOKEN_LIMIT:
-                            raise ValueError(f"Part {index} ran too long. Try breaking up that sentence.")
-                        rate = result.sample_rate
-                        pieces.append(np.asarray(result.audio, dtype=np.float32).reshape(-1))
-
-                    if not pieces:
-                        raise ValueError(f"Part {index} produced no audio. Check the script or try again.")
-                    samples = np.concatenate(pieces)
-                    if samples.size == 0 or not np.isfinite(samples).all() or np.max(np.abs(samples)) < 0.0001:
-                        raise ValueError(f"Part {index} produced silent audio. Check the reference transcript or try again.")
-
-                    if rate != EXPORT_SAMPLE_RATE:
-                        common = math.gcd(rate, EXPORT_SAMPLE_RATE)
-                        samples = resample_poly(samples, EXPORT_SAMPLE_RATE // common, rate // common).astype(np.float32)
-
-                    samples = adjust_speed(samples, EXPORT_SAMPLE_RATE, args.speed)
-                    samples = master_output_chunk(samples, EXPORT_SAMPLE_RATE)
+                    results = model.generate(text=chunk, **gen_kwargs)
+                    samples = render_chunk(results, index, args.speed)
                     wav.write(samples)
                     if pause:
                         wav.write(np.zeros(round(pause * EXPORT_SAMPLE_RATE / args.speed), dtype=np.float32))

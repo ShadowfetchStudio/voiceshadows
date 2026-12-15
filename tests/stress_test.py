@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / ".runtime/venv/bin/python"
@@ -15,6 +16,7 @@ FIXTURE_MP3 = ROOT / "tests/fixtures/librivox_sample_128kb.mp3"
 
 sys.path.insert(0, str(ROOT / "runtime"))
 import engine  # noqa: E402
+from quality_probe import score_decodes, word_edits  # noqa: E402
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
 
@@ -160,6 +162,38 @@ def test_stereo_and_signal():
     print("[PASS] Stereo cancellation, quiet channels, silence, DC and isolated clicks")
 
 
+def test_quality_scoring():
+    assert word_edits("One, two!", "one TWO") == (0, 2)
+    assert word_edits("one two", "one three two") == (1, 2)
+    assert word_edits("one two", "other") == (2, 2)
+    assert word_edits("one two", "") == (2, 2)
+    assert score_decodes("red boat", "red boat", "red boat" + " go" * 126) == (0, 126, 2, True)
+    assert score_decodes("red boat", "red coat", "red coat") == (1, 1, 2, False)
+    assert score_decodes("red boat", "red coat", "red moat") == (1, 1, 2, True)
+    print("[PASS] Synthetic word scoring tracks both decodes and flags disagreements")
+
+
+def test_render_path():
+    rate = 22050
+    signal = (0.1 * np.sin(2 * np.pi * 440 * np.arange(rate * 5) / rate)).astype("float32")
+    prepared = engine.prepare_reference(signal, rate, clean=True, enhance=False)
+    assert len(prepared) == round(5.21 * engine.MODEL_SAMPLE_RATE)
+    assert np.isfinite(prepared).all()
+    piece = SimpleNamespace(token_count=32, sample_rate=engine.MODEL_SAMPLE_RATE, audio=prepared)
+    result = engine.render_chunk([piece], index=2, speed=1.0)
+    assert np.isfinite(result).all() and result.dtype == np.float32
+    assert 5.0 < len(result) / engine.EXPORT_SAMPLE_RATE < 5.2
+    for failed in ([], [SimpleNamespace(token_count=engine.TOKEN_LIMIT)],
+                   [SimpleNamespace(token_count=2, sample_rate=24000, audio=np.zeros(500))]):
+        try:
+            engine.render_chunk(failed, index=2, speed=1.0)
+        except ValueError as error:
+            assert "Part 2" in str(error)
+            continue
+        raise AssertionError("invalid model result accepted")
+    print("[PASS] Shared render path checks token limits, empty output and audio format")
+
+
 def test_bad_reference_fails_before_model_load():
     with tempfile.TemporaryDirectory(prefix="vs-invalid-") as tmp:
         folder = Path(tmp)
@@ -226,6 +260,8 @@ def test_reference_bounds():
 if __name__ == "__main__":
     test_tempo()
     test_stereo_and_signal()
+    test_quality_scoring()
+    test_render_path()
     test_bad_reference_fails_before_model_load()
     test_window_prioritizes_clean_dynamic_audio()
     test_reference_bounds()
