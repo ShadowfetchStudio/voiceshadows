@@ -251,48 +251,82 @@ def master_output_chunk(samples, sample_rate: int):
     return samples
 
 
-def find_best_window(path: Path, target_seconds: float = 18.0) -> tuple[float, float]:
-    """Scan a long audio file (>45s) and find the cleanest, highest-speech-continuity window."""
+def scan_audio(path: Path, target: float):
+    """Scan in bounded batches. Store only level and clipping per 100 ms."""
     import numpy as np
     import soundfile as sf
 
-    data, sr = sf.read(path, dtype="float32", always_2d=True)
-    mono = reference_mono(data)
-    total = len(mono) / float(sr)
-    if total <= 45.0:
-        return (0.0, 0.0)
+    with sf.SoundFile(path) as audio:
+        rate = audio.samplerate
+        total = len(audio) / rate
+        step = max(1, rate // 10)
+        levels, clips = [], []
+        peak = 0.0
+        sums = np.zeros(audio.channels + 1)
+        squares = np.zeros_like(sums)
+        frames = 0
+        for batch in audio.blocks(blocksize=step * 40, dtype="float32", always_2d=True):
+            if not np.isfinite(batch).all():
+                raise ValueError("The recording contains invalid samples.")
+            frames += len(batch)
+            peak = max(peak, float(np.max(np.abs(batch))))
+            mono = np.mean(batch, axis=1, dtype=np.float32)
+            sums[:-1] += batch.sum(axis=0, dtype=np.float64)
+            sums[-1] += mono.sum(dtype=np.float64)
+            squares[:-1] += np.square(batch, dtype=np.float64).sum(axis=0)
+            squares[-1] += np.square(mono, dtype=np.float64).sum()
+            if total > 45 and len(batch) >= step:
+                blocks = batch[:len(batch) // step * step].reshape(-1, step, audio.channels)
+                power = np.var(blocks, axis=1, dtype=np.float64).max(axis=1)
+                levels.extend(10 * np.log10(np.maximum(power, 1e-6)))
+                clips.extend(np.max(np.abs(blocks), axis=(1, 2)) >= 0.99)
+        if not frames:
+            raise ValueError("The recording has no audio frames.")
+        power = squares / frames - np.square(sums / frames)
+        selected = fallback_channel(power[:-1], power[-1])
+        rms = math.sqrt(squares[-1 if selected is None else selected] / frames)
+        bounds = score_windows(np.asarray(levels), np.asarray(clips), step / rate, target, total)
+        return peak, rms, bounds
 
-    win_s = min(target_seconds, total - 1.0)
-    step = int(sr * 0.5)
-    win_len = int(sr * win_s)
-    best_score = -1e9
-    best_start = 0.0
-    # Skip first 3s if file is > 60s to avoid typical MP3 intro jingles/announcements when scanning
-    scan_start = int(sr * 3.0) if total > 60.0 else 0
-    for idx in range(scan_start, max(scan_start + 1, len(mono) - win_len), step):
-        seg = mono[idx : idx + win_len]
-        peak = float(np.max(np.abs(seg)))
-        rms = float(np.sqrt(np.mean(np.square(seg))))
-        active_ratio = float(np.mean(np.abs(seg) > 0.01))
-        clipped_penalty = 2.0 if peak >= 0.99 else 0.0
-        # Favor 55-85% speech density with healthy RMS and no clipping
-        score = rms * 10.0 + active_ratio * 2.0 - clipped_penalty
-        if score > best_score:
-            best_score = score
-            best_start = idx / float(sr)
 
-    return (round(best_start, 1), round(min(total, best_start + win_s), 1))
+def score_windows(levels, clipped, block_seconds, target, total):
+    """Prefer varied, sustained signal with quieter boundaries. See ReferenceWindow.swift."""
+    import numpy as np
+
+    width = max(2, round(target / block_seconds))
+    if len(levels) < width:
+        return 0.0, 0.0
+
+    def means(values, count=width):
+        sums = np.concatenate(([0.0], np.cumsum(values, dtype=np.float64)))
+        return (sums[count:] - sums[:-count]) / count
+
+    active = means(levels > -48)
+    movement = means(np.minimum(np.abs(np.diff(levels)) / 12, 1), width - 1)
+    hot = means(levels > -9)
+    clipped_ratio = means(clipped)
+    quiet = (levels < -40).astype(float)
+    edges = quiet[:len(active)] + quiet[width - 1:]
+    # Capped activity avoids rewarding continuous, loud tones. One bad peak
+    # costs less than sustained overload. Don't reward all-silent edges.
+    scores = (np.minimum(active, 0.88) + 0.55 * movement - 0.4 * hot
+              - 3.0 * clipped_ratio - 0.25 * (clipped_ratio > 0) + 0.05 * edges * (active > 0.4))
+    # Roundoff in cumulative sums must not change which repeat wins a tie.
+    first = int(np.argmax(scores >= np.max(scores) - 1e-9))
+    start = round(first * block_seconds, 1)
+    return start, min(round(start + target, 1), total)
+
+
+def find_best_window(path: Path, target_seconds: float = 18.0) -> tuple[float, float]:
+    return scan_audio(path, target_seconds)[2]
 
 
 def analyze_audio(path: Path) -> None:
-    import numpy as np
     import soundfile as sf
 
     info = sf.info(path)
-    data, sr = sf.read(path, dtype="float32", always_2d=True)
-    mono = reference_mono(data)
-    peak = float(np.max(np.abs(data))) if data.size else 0.0
-    rms = float(np.sqrt(np.mean(np.square(mono)))) if mono.size else 0.0
+    sr = info.samplerate
+    peak, rms, bounds = scan_audio(path, 18.0)
     peak_db = 20.0 * math.log10(peak) if peak > 1e-7 else -96.0
     rms_db = 20.0 * math.log10(rms) if rms > 1e-7 else -96.0
     clipped = peak >= 0.99
@@ -302,7 +336,7 @@ def analyze_audio(path: Path) -> None:
     if info.duration < 3.0:
         notes.append("Too short (< 3s). Aim for 12–25 seconds.")
     elif info.duration > 45.0:
-        suggested_start, suggested_end = find_best_window(path, 18.0)
+        suggested_start, suggested_end = bounds
         notes.append(f"Longer than 45s. Suggested clean window: {suggested_start:.1f}s – {suggested_end:.1f}s.")
     elif 10.0 <= info.duration <= 28.0:
         notes.append("Ideal reference duration for Qwen3-TTS cloning.")
@@ -357,12 +391,18 @@ def reference_mono(data):
     # Compare AC power, excluding DC offsets. A silent side halves the
     # amplitude and inverted channels can cancel it completely.
     powers = np.var(data, axis=0, dtype=np.float64)
-    # Prefer the first channel on ties within quantization noise to avoid
-    # flipping the waveform when a trim moves by a few frames.
+    channel = fallback_channel(powers, np.var(mono, dtype=np.float64))
+    return data[:, channel] if channel is not None else mono
+
+
+def fallback_channel(powers, mixed_power):
+    import numpy as np
+
+    # Favor the first channel on ties within quantization noise.
     strongest = int(np.argmax(powers >= np.max(powers) * 0.99999))
-    if np.var(mono, dtype=np.float64) < 0.55 ** 2 * powers[strongest]:
-        return data[:, strongest]
-    return mono
+    if mixed_power < 0.55 ** 2 * powers[strongest]:
+        return strongest
+    return None
 
 
 def validate_reference(samples, rate):

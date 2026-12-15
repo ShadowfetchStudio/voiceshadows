@@ -52,6 +52,7 @@ struct ReferenceMix {
         frames += n
     }
 
+    var loudestPower: Double { levels.map { $0.variance(count) }.max() ?? 0 }
     var peak: Float { levels.map(\.peak).max() ?? 0 }
     var rms: Double { sqrt((channel.map { levels[$0] } ?? average).squares / count) }
 

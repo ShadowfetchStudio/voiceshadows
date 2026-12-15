@@ -185,6 +185,31 @@ def test_bad_reference_fails_before_model_load():
     print("[PASS] Input rejection before model loading preserves the destination")
 
 
+def test_window_prioritizes_clean_dynamic_audio():
+    rate = 16000
+    tone = np.sin(2 * np.pi * 440 * np.arange(rate // 10) / rate)
+    level = np.zeros(620)
+    level[:190] = 0.66
+    level[190:370] = 2.0
+    level[400:580] = np.tile([0.08, 0.19] * 4 + [0, 0], 18)
+    signal = np.clip((level[:, None] * tone).ravel(), -1, 1)
+    with tempfile.TemporaryDirectory(prefix="vs-window-") as tmp:
+        source = Path(tmp) / "long.wav"
+        for left in (signal, np.zeros_like(signal), -signal):
+            sf.write(source, np.column_stack([left, signal]), rate)
+            start, end = engine.find_best_window(source)
+            assert 39.5 <= start <= 40.5, start
+            assert abs(end - start - 18) < 0.01
+        report = run_analyze(source)
+        assert (report["suggestedStart"], report["suggestedEnd"]) == (start, end)
+        sf.write(source, np.tile(signal, 3), rate)
+        repeated, _ = engine.find_best_window(source)
+        assert repeated == start, "Prefer the earliest equivalent window"
+        sf.write(source, signal[:rate * 45], rate)
+        assert engine.find_best_window(source) == (0, 0)
+    print(f"[PASS] Dynamic unclipped audio selected in stereo at {start}s–{end}s")
+
+
 def test_reference_bounds():
     for start, end in [(0, 3), (10, 55)]:
         segment, rate = engine.read_segment(FIXTURE_MP3, start, end)
@@ -202,6 +227,7 @@ if __name__ == "__main__":
     test_tempo()
     test_stereo_and_signal()
     test_bad_reference_fails_before_model_load()
+    test_window_prioritizes_clean_dynamic_audio()
     test_reference_bounds()
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()

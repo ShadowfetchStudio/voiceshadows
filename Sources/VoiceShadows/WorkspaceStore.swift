@@ -196,9 +196,9 @@ final class WorkspaceStore: ObservableObject {
             selectedReferenceId = ref.id
             saveLibrary()
             let windowNote = defaultEnd > 0
-                ? " Auto-selected clean window \(String(format: "%.1f", defaultStart))s–\(String(format: "%.1f", defaultEnd))s."
+                ? " Suggested segment \(String(format: "%.1f", defaultStart))s–\(String(format: "%.1f", defaultEnd))s."
                 : ""
-            statusBanner = "Imported \(formatLabel) \"\(baseName)\" (\(String(format: "%.1f", analysis.duration))s).\(windowNote) Click Auto-Transcribe or enter its exact transcript."
+            statusBanner = "Imported \(formatLabel) \"\(baseName)\" (\(String(format: "%.1f", analysis.duration))s).\(windowNote) Use Transcribe on Mac or type the selected words."
         } catch {
             errorBanner = "Failed to import \(sourceURL.lastPathComponent): \(error.localizedDescription)"
         }
@@ -517,57 +517,5 @@ final class WorkspaceStore: ObservableObject {
             self.generatedClips = snap.generatedClips.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
             self.selectedReferenceId = self.references.first { $0.id == snap.selectedReferenceId }?.id ?? self.references.first?.id
         }
-    }
-
-    nonisolated static func findBestWindow(at url: URL, targetSeconds: Double = 18.0) -> (Double, Double) {
-        guard let file = try? AVAudioFile(forReading: url) else { return (0, 22.0) }
-        let format = file.processingFormat
-        let sr = format.sampleRate
-        let total = Double(file.length) / max(sr, 1)
-        guard total > 45.0 else { return (0, 0) }
-
-        // Compute 0.5s frame RMS energies
-        let stepFrames = AVAudioFrameCount(max(1, Int(sr * 0.5)))
-        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: stepFrames) else { return (0, targetSeconds) }
-        var blockRMS: [Float] = []
-        var blockClipped: [Bool] = []
-        while file.framePosition < file.length {
-            let rem = AVAudioFrameCount(min(AVAudioFramePosition(stepFrames), file.length - file.framePosition))
-            guard (try? file.read(into: buf, frameCount: rem)) != nil, buf.frameLength > 0 else { break }
-            let n = Int(buf.frameLength)
-            var sumSq: Float = 0
-            var peak: Float = 0
-            if let ch0 = buf.floatChannelData?[0] {
-                for i in 0..<n {
-                    let v = abs(ch0[i])
-                    sumSq += v * v
-                    if v > peak { peak = v }
-                }
-            }
-            blockRMS.append(sqrt(sumSq / Float(max(n, 1))))
-            blockClipped.append(peak >= 0.99)
-        }
-
-        let winBlocks = max(6, Int(targetSeconds / 0.5))
-        let startBlock = total > 60.0 ? 6 : 0 // skip initial 3s intro on long files
-        guard blockRMS.count > startBlock + winBlocks else { return (0, min(total, targetSeconds)) }
-
-        var bestScore: Float = -1e9
-        var bestIdx = startBlock
-        for i in startBlock...(blockRMS.count - winBlocks) {
-            var score: Float = 0
-            for j in i..<(i + winBlocks) {
-                score += blockRMS[j] * 10.0
-                if blockRMS[j] > 0.015 { score += 1.0 }
-                if blockClipped[j] { score -= 5.0 }
-            }
-            if score > bestScore {
-                bestScore = score
-                bestIdx = i
-            }
-        }
-        let s = Double(bestIdx) * 0.5
-        let e = min(total, s + targetSeconds)
-        return ((s * 10).rounded() / 10, (e * 10).rounded() / 10)
     }
 }

@@ -120,3 +120,37 @@ func stereoImportAndPreviewRespectTheSelectedSound(rightScale: Double) throws {
     #expect(abs(Double(output.length - input.length)) / output.processingFormat.sampleRate < 0.1)
     #expect(try WorkspaceStore.analyzeWAV(at: url).peakDb > -40)
 }
+
+@Test(arguments: [false, true])
+func findWindowAvoidsClippingAndSteadyNoise(rightOnly: Bool) throws {
+    let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: source) }
+    let rate = 16000
+    let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)!
+    do {
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let file = try AVAudioFile(forWriting: source, settings: settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate / 10))!
+        buffer.frameLength = buffer.frameCapacity
+        let data = try #require(buffer.floatChannelData)
+        let tone = (0..<(rate / 10)).map { Float(sin(2 * Double.pi * 440 * Double($0) / Double(rate))) }
+        for block in 0..<620 {
+            let amplitude: Float
+            switch block {
+            case 0..<190: amplitude = 0.66
+            case 190..<370: amplitude = 2
+            case 400..<580 where block % 10 < 8: amplitude = block.isMultiple(of: 2) ? 0.08 : 0.19
+            default: amplitude = 0
+            }
+            for i in tone.indices {
+                data[1][i] = max(-1, min(1, amplitude * tone[i]))
+                data[0][i] = rightOnly ? 0 : data[1][i]
+            }
+            try file.write(from: buffer)
+        }
+    }
+    let (start, end) = WorkspaceStore.findBestWindow(at: source)
+    #expect((39.5...40.5).contains(start), "start \(start)")
+    #expect(abs(end - start - 18) < 0.01)
+}
