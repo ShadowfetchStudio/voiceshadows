@@ -24,23 +24,43 @@ struct VoiceShadowsApp: App {
 
     var body: some Scene {
         Window("VoiceShadows", id: "studio") {
-            ContentView(tab: $tab)
-                .environmentObject(store).environmentObject(recorder).environmentObject(player)
-                .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
-                .frame(minWidth: 900, minHeight: 610)
+            VStack {
+                if let issue = store.libraryIssue {
+                    ContentUnavailableView {
+                        Label("Library Unavailable", systemImage: "externaldrive.badge.exclamationmark")
+                    } description: {
+                        Text(issue)
+                        Text(store.projectRoot.path).textSelection(.enabled).font(.caption)
+                    } actions: {
+                        Button("Try Again") { Task { await store.openLibrary() } }.buttonStyle(.borderedProminent)
+                    }
+                } else if store.libraryReady {
+                    ContentView(tab: $tab)
+                } else {
+                    VStack(spacing: 12) {
+                        ProgressView("Opening voice library…")
+                        Text("If macOS asks, allow VoiceShadows to access the project drive.")
+                        Text(store.dataRoot.path).font(.caption).textSelection(.enabled)
+                    }.foregroundStyle(.secondary)
+                }
+            }
+            .task { await store.openLibrary() }
+            .environmentObject(store).environmentObject(recorder).environmentObject(player)
+            .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
+            .frame(minWidth: 900, minHeight: 610)
         }
         .defaultSize(width: 1160, height: 760)
         .commands {
             SidebarCommands()
             CommandGroup(after: .newItem) {
                 Button("Import Audio…") { store.presentImportWAVPanel() }
-                    .keyboardShortcut("i").disabled(recorder.busy)
+                    .keyboardShortcut("i").disabled(recorder.busy || !store.libraryReady)
             }
             CommandMenu("Studio") {
                 ForEach(Array(StudioTab.allCases.enumerated()), id: \.offset) { index, page in
                     Button(page.rawValue) { tab = page }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
-                        .disabled(recorder.busy)
+                        .disabled(recorder.busy || !store.libraryReady)
                 }
             }
         }
@@ -52,6 +72,7 @@ struct VoiceShadowsApp: App {
                 Text("VoiceShadows stores recordings, transcripts and clips in VoiceData on this Mac.")
                     .foregroundStyle(.secondary)
                 Button("Show Library in Finder") { NSWorkspace.shared.open(store.dataRoot) }
+                    .disabled(!store.libraryReady)
             }.formStyle(.grouped).frame(width: 420, height: 190)
         }
     }

@@ -67,3 +67,9 @@ On six copies of a 24 kHz stereo example joined into 372 seconds, the Python ana
 The editor used the original file's peak even after trimming and did not distinguish a transcript written for an earlier selection. It now reads the selected portion off the UI thread, shows its level and warns about silence, low activity or clipping. Changing the trim preserves the words and prompts review until the original bounds return, the words change, or the user confirms they still match.
 
 Tests cover selection-specific levels, legacy metadata, relaunch, text edits, confirmation and restoring the previous trim. In the signed app, advancing the start by 0.10 s prompted review for an 11.34 s synthetic recording. Reset returned the voice to Ready with the transcript intact. The full check passed with 18 Swift tests. The prompt cannot verify the words automatically. Next, try clips with quiet leading consonants and a transcript edited while recognition is in progress.
+
+### Installed app and library recovery
+
+A bundle copied out of dist could resolve the wrong engine directory. The local build now stamps its project root into the generated Info.plist before signing. Resolution tests cover explicit overrides, a relocated dist checkout, an installed copy, a different launch directory and a disconnected project. Missing workspaces no longer create an empty library.
+
+A malformed snapshot used to look like a new library and could be overwritten. Startup now validates the metadata first and keeps writes disabled until it succeeds. A signed negative test also exposed a blocking macOS disk request during launch. File access moved off the UI thread. The normal workspace launch reached the local engine without overrides, and synthetic decode-failure, preservation and retry tests passed. A separate scratch path remained waiting on macOS access during this pass. Test external-drive permission prompts and disconnects on a second Mac.

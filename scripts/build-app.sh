@@ -26,6 +26,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$bin_dir/VoiceShadows" "$app/Contents/MacOS/VoiceShadows"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
+# Only the generated local bundle stores the checkout location.
+plutil -insert VoiceShadowsProjectRoot -string "$(pwd -P)" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" Resources/VoiceShadows.entitlements
 
 identity="${CODESIGN_IDENTITY:-}"

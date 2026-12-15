@@ -8,6 +8,9 @@ final class WorkspaceStore: ObservableObject {
     @Published var references: [VoiceReference] = []
     @Published var generatedClips: [GeneratedClip] = []
     @Published var selectedReferenceId: UUID?
+    @Published private(set) var libraryIssue: String?
+    @Published private(set) var libraryReady = false
+    private var openingLibrary = false
     @Published var engineReady = false
     @Published var engineStatusMessage = "Checking local Qwen3-TTS engine…"
     @Published var isGenerating = false
@@ -25,10 +28,16 @@ final class WorkspaceStore: ObservableObject {
     let engineScriptURL: URL
     let setupScriptURL: URL
     private let libraryFileURL: URL
+    private let requireEngineSource: Bool
 
     private var activeProcess: Process?
 
-    init(root: URL = WorkspaceStore.resolveProjectRoot()) {
+    convenience init() {
+        self.init(root: Self.resolveProjectRoot(), requireEngineSource: true)
+    }
+
+    init(root: URL, requireEngineSource: Bool = false) {
+        self.requireEngineSource = requireEngineSource
         self.projectRoot = root
         self.dataRoot = root.appendingPathComponent("VoiceData", isDirectory: true)
         self.referencesDir = dataRoot.appendingPathComponent("references", isDirectory: true)
@@ -37,28 +46,49 @@ final class WorkspaceStore: ObservableObject {
         self.engineScriptURL = root.appendingPathComponent("runtime/engine.py")
         self.setupScriptURL = root.appendingPathComponent("runtime/setup.sh")
         self.libraryFileURL = dataRoot.appendingPathComponent("library.json")
-
-        let fm = FileManager.default
-        try? fm.createDirectory(at: referencesDir, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: outputsDir, withIntermediateDirectories: true)
-
-        loadLibrary()
-        checkEngineStatus()
     }
 
-    static func resolveProjectRoot() -> URL {
-        let fm = FileManager.default
-        if let env = ProcessInfo.processInfo.environment["VOICESHADOWS_ROOT"], !env.isEmpty {
-            return URL(fileURLWithPath: env, isDirectory: true)
+    private enum LibraryError: Error { case missingProject }
+
+    func openLibrary() async {
+        guard !openingLibrary && !libraryReady else { return }
+        openingLibrary = true
+        defer { openingLibrary = false }
+        libraryIssue = nil
+        do {
+            let snapshot = try await Task.detached(priority: .userInitiated) { try self.readLibrary() }.value
+            references = snapshot.references
+            generatedClips = snapshot.generatedClips
+            selectedReferenceId = references.first { $0.id == snapshot.selectedReferenceId }?.id ?? references.first?.id
+            checkEngineStatus()
+            libraryReady = true
+        } catch LibraryError.missingProject {
+            libraryIssue = "Connect the drive containing the VoiceShadows project, or rebuild the app from its new location."
+        } catch {
+            libraryIssue = "Your library could not be opened. Check VoiceData/library.json and folder access. " + error.localizedDescription
         }
-        let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        let workingDirectory = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-        for root in [bundleParent, workingDirectory] {
-            if fm.fileExists(atPath: root.appendingPathComponent("runtime/engine.py").path) {
-                return root
-            }
+    }
+
+    nonisolated static func resolveProjectRoot(
+        override: String? = ProcessInfo.processInfo.environment["VOICESHADOWS_ROOT"],
+        bundle: URL = Bundle.main.bundleURL,
+        buildRoot: String? = Bundle.main.object(forInfoDictionaryKey: "VoiceShadowsProjectRoot") as? String,
+        workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+    ) -> URL {
+        if let override, !override.isEmpty { return URL(fileURLWithPath: override, isDirectory: true) }
+        guard bundle.pathExtension == "app" else { return workingDirectory }
+        let folder = bundle.deletingLastPathComponent()
+        let checkout = folder.deletingLastPathComponent()
+        if folder.lastPathComponent == "dist",
+           FileManager.default.fileExists(atPath: checkout.appendingPathComponent("runtime/engine.py").path) {
+            return checkout
         }
-        return bundleParent
+        // A local copy in Applications still belongs to its signed build's checkout.
+        // Never run an arbitrary engine from the app's launch directory.
+        if let buildRoot, buildRoot.hasPrefix("/") {
+            return URL(fileURLWithPath: buildRoot, isDirectory: true)
+        }
+        return bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
     }
 
     var selectedReference: VoiceReference? {
@@ -496,6 +526,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func saveLibrary() {
+        guard libraryReady else { return }
         let snap = LibrarySnapshot(
             references: references,
             generatedClips: generatedClips,
@@ -504,20 +535,35 @@ final class WorkspaceStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(snap) {
-            do { try data.write(to: libraryFileURL, options: .atomic) }
-            catch { errorBanner = "Could not save library. " + error.localizedDescription }
+        do {
+            try encoder.encode(snap).write(to: libraryFileURL, options: .atomic)
+        } catch {
+            errorBanner = "Could not save library. " + error.localizedDescription
         }
     }
 
-    private func loadLibrary() {
-        guard let data = try? Data(contentsOf: libraryFileURL) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let snap = try? decoder.decode(LibrarySnapshot.self, from: data) {
-            self.references = snap.references.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
-            self.generatedClips = snap.generatedClips.filter { FileManager.default.fileExists(atPath: audioURL(for: $0).path) }
-            self.selectedReferenceId = self.references.first { $0.id == snap.selectedReferenceId }?.id ?? self.references.first?.id
+    private nonisolated func readLibrary() throws -> LibrarySnapshot {
+        let fm = FileManager.default
+        if requireEngineSource && !fm.fileExists(atPath: engineScriptURL.path) { throw LibraryError.missingProject }
+        var snapshot: LibrarySnapshot
+        do {
+            let data = try Data(contentsOf: libraryFileURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            snapshot = try decoder.decode(LibrarySnapshot.self, from: data)
+        } catch CocoaError.fileReadNoSuchFile {
+            snapshot = LibrarySnapshot(references: [], generatedClips: [], selectedReferenceId: nil)
         }
+        for folder in [referencesDir, outputsDir] {
+            var isDirectory: ObjCBool = false
+            if !fm.fileExists(atPath: folder.path, isDirectory: &isDirectory) {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            } else if !isDirectory.boolValue {
+                throw CocoaError(.fileWriteFileExists)
+            }
+        }
+        snapshot.references.removeAll { !fm.fileExists(atPath: referencesDir.appendingPathComponent($0.audioFilename).path) }
+        snapshot.generatedClips.removeAll { !fm.fileExists(atPath: outputsDir.appendingPathComponent($0.audioFilename).path) }
+        return snapshot
     }
 }

@@ -82,10 +82,11 @@ import Testing
     #expect(custom.repetitionPenalty == 1.65)
 }
 
-@MainActor @Test func restoringClipIsAtomicAcrossRelaunchAndMissingAudio() throws {
+@MainActor @Test func restoringClipIsAtomicAcrossRelaunchAndMissingAudio() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = WorkspaceStore(root: root)
+    await store.openLibrary()
     var source = VoiceReference(id: UUID(), name: "One", audioFilename: "test.wav", transcript: "Words",
         source: .imported, duration: 18, sampleRate: 48000, channels: 1, peakDb: -5, rmsDb: -17,
         clipped: false, trimStart: 1, trimEnd: 15, createdAt: Date())
@@ -112,13 +113,16 @@ import Testing
     store.saveLibrary()
 
     let reopened = WorkspaceStore(root: root)
+    await reopened.openLibrary()
     let saved = try #require(reopened.generatedClips.first)
     #expect(reopened.selectedReferenceId == source.id)
     let draft = try #require(reopened.restore(saved))
     #expect(draft.settings == settings)
     #expect(draft.script == clip.scriptText)
     #expect(reopened.selectedReferenceId == original.id)
-    #expect(WorkspaceStore(root: root).selectedReferenceId == original.id)
+    let reloaded = WorkspaceStore(root: root)
+    await reloaded.openLibrary()
+    #expect(reloaded.selectedReferenceId == original.id)
     #expect(reopened.selectedReference?.trimStart == 1)
     reopened.selectedReferenceId = source.id
     clip.settings = nil

@@ -2,10 +2,11 @@ import AVFoundation
 import Testing
 @testable import VoiceShadows
 
-@MainActor @Test func trimChangesPromptForTranscriptReviewWithoutLosingWords() throws {
+@MainActor @Test func trimChangesPromptForTranscriptReviewWithoutLosingWords() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = WorkspaceStore(root: root)
+    await store.openLibrary()
     let voice = VoiceReference(id: UUID(), name: "Test", audioFilename: "test.wav", transcript: "Sample words",
         source: .imported, duration: 20, sampleRate: 48000, channels: 1, peakDb: -6, rmsDb: -20,
         clipped: false, trimStart: 0, trimEnd: 0, createdAt: Date())
@@ -20,7 +21,9 @@ import Testing
     store.selectedReference?.trimEnd = 17
     #expect(store.selectedReference?.transcript == voice.transcript)
     #expect(store.selectedReference?.needsTranscriptReview == true)
-    #expect(WorkspaceStore(root: root).selectedReference?.needsTranscriptReview == true)
+    let reloaded = WorkspaceStore(root: root)
+    await reloaded.openLibrary()
+    #expect(reloaded.selectedReference?.needsTranscriptReview == true)
     store.selectedReference?.trimStart = 0
     store.selectedReference?.trimEnd = 0
     #expect(store.selectedReference?.needsTranscriptReview == false)
