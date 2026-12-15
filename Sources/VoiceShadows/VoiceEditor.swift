@@ -125,19 +125,19 @@ struct VoiceEditor: View {
                 if voice.needsTranscriptReview {
                     HStack(spacing: 12) {
                         Image(systemName: "text.badge.checkmark").foregroundStyle(.orange).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Check the words against the new trim.").fontWeight(.medium)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack {
-                                Button("Words Match") { voice.confirmTranscript() }
-                                if let range = voice.transcriptSelection, range.start >= 0,
-                                   range.end > range.start, range.end <= voice.duration {
-                                    Button("Restore Trim") { applyTrim(range.start, range.end) }
-                                        .help("Return to the selection last reviewed with these words")
-                                }
-                            }
+                        Text("Check the words against the new trim.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if let range = voice.transcriptSelection, range.start >= 0,
+                           range.end > range.start, range.end <= voice.duration {
+                            Button("Restore Trim") { applyTrim(range.start, range.end) }
+                                .help(String(format: "Restore the reviewed selection from %.2f to %.2f seconds", range.start, range.end))
+                                .accessibilityHint(String(format: "Restore the selection from %.2f to %.2f seconds", range.start, range.end))
+                                .fixedSize()
                         }
-                        Spacer()
+                        Button("Words Match") { voice.confirmTranscript() }
+                            .help("Confirm that the transcript matches the selected audio")
+                            .fixedSize()
                     }.padding(12).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                 }
                 VStack(alignment: .trailing, spacing: 8) {
@@ -145,7 +145,7 @@ struct VoiceEditor: View {
                         .frame(minHeight: 120).accessibilityLabel("Exact transcript")
                         .overlay(alignment: .topLeading) {
                             if voice.transcript.isEmpty {
-                                Text("Type the exact words in this selection…").font(.system(size: 16))
+                                Text("Type the exact words or choose Transcribe on Mac…").font(.system(size: 16))
                                     .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
@@ -153,7 +153,10 @@ struct VoiceEditor: View {
                         .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }.panel()
                 HStack {
-                    Text(voice.guidance ?? "Check every word against the selected segment.").foregroundStyle(.secondary)
+                    Text(voice.guidance ?? (voice.needsTranscriptReview
+                        ? "Review the transcript before generating."
+                        : "Check every word against the selected segment."))
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Create Speech", systemImage: "arrow.right") { session.tab = .clone }
                         .primaryControl().controlSize(.large).disabled(!voice.isReadyForCloning || reading?.signalMissing == true || analysisFailed || waveformFailed)

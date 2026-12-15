@@ -413,7 +413,7 @@ final class WorkspaceStore: ObservableObject {
             let windowNote = defaultEnd > 0
                 ? " Suggested segment \(String(format: "%.1f", defaultStart))–\(String(format: "%.1f", defaultEnd)) s."
                 : ""
-            statusBanner = "Imported “\(baseName)” (\(String(format: "%.1f", analysis.duration)) s).\(windowNote) Next, transcribe or type the words in the selection."
+            statusBanner = "Imported “\(baseName)” (\(String(format: "%.1f", analysis.duration)) s).\(windowNote)"
             return ref
         } catch {
             statusBanner = nil

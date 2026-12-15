@@ -101,6 +101,7 @@ private let passage = CalibrationScript.all[1]
     #expect(abs(ref.duration - 2) < 0.01)
     #expect(FileManager.default.fileExists(atPath: store.audioURL(for: ref).path))
     #expect(store.statusBanner?.contains("Interview") == true)
+    #expect(store.statusBanner?.contains("Next,") == false)
 }
 
 // MARK: - Main-thread file work (KNOWN_ISSUES 3)

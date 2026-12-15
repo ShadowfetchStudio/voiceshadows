@@ -57,7 +57,7 @@ struct SpeechView: View {
                             Divider()
                             let words = session.script.split(whereSeparator: \.isWhitespace).count
                             HStack {
-                                Text("\(words) words   ·   \(session.script.unicodeScalars.count) / 50,000 characters")
+                                Text("\(words) \(words == 1 ? "word" : "words")   ·   \(session.script.unicodeScalars.count) / 50,000 characters")
                                 Spacer()
                                 Text("≈ \(Int((Double(words) * 0.4 / session.settings.speed).rounded())) s")
                                     .help("Estimated at 150 words per minute before speed adjustment")
