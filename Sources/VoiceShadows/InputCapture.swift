@@ -5,6 +5,8 @@ struct InputMeter: Sendable {
     var frames: Int64 = 0
     var rmsDb: Float = -96
     var peakDb: Float = -96
+    /// Peak of the most recent buffer, for a live meter. `peakDb` holds the take's maximum.
+    var recentPeakDb: Float = -96
     var error: String?
     var hasSignal = false
     var digitalSilence: Bool { frames > 0 && !hasSignal }
@@ -143,6 +145,7 @@ final class InputCapture: @unchecked Sendable {
         }
         reading.frames += Int64(count)
         reading.rmsDb = max(-96, 20 * log10(sqrt(sum / Float(count))))
+        reading.recentPeakDb = max(-96, 20 * log10(peak))
         reading.peakDb = max(reading.peakDb, 20 * log10(peak))
         reading.hasSignal = reading.hasSignal || peak > 0
     }

@@ -10,6 +10,8 @@ final class AudioRecorder: ObservableObject {
     var busy: Bool { requesting || isRecording }
     @Published var elapsedSeconds: Double = 0
     @Published var currentLevelDb: Float = -60
+    /// Peak of the latest buffer for the live meter.
+    @Published var recentPeakDb: Float = -96
     @Published var peakDb: Float = -60
     @Published var didClip = false
     @Published var waveformSamples: [Float] = Array(repeating: 0.04, count: 48)
@@ -23,6 +25,15 @@ final class AudioRecorder: ObservableObject {
     /// A take that ended without the Stop button, such as an unplugged microphone.
     /// The recording view registers it with the passage on screen and clears it.
     @Published var interruptedTake: URL?
+    /// The passage being read, so a take can be saved with its words from anywhere,
+    /// including while the app quits.
+    private(set) var activeScript: CalibrationScript?
+    /// Informational device news, such as a fallback after the chosen mic disappeared.
+    @Published var deviceNotice: String?
+    /// The device the running engine records from.
+    private(set) var activeDeviceID: UInt32?
+    private var deviceObserver: DeviceObserver?
+    private var configurationObserver: NSObjectProtocol?
 
     private var engine: AVAudioEngine?
     @Published private(set) var checking = false
@@ -33,11 +44,69 @@ final class AudioRecorder: ObservableObject {
     private var lastBufferTime = ContinuousClock.now
     private var lastFrames: Int64 = 0
 
-    init() {
+    init(observeDevices: Bool = true) {
         refreshInputDevices()
+        if observeDevices {
+            deviceObserver = DeviceObserver { [weak self] in
+                Task { @MainActor in self?.devicesChanged() }
+            }
+        }
+    }
+
+    /// Called when a device is plugged in or removed, or when the default input changes.
+    func devicesChanged() {
+        applyDeviceList(Self.inputDevices(), defaultID: Self.defaultInput())
     }
 
     func refreshInputDevices() {
+        applyDeviceList(Self.inputDevices(), defaultID: Self.defaultInput())
+    }
+
+    /// Updates the picker. If the device in use disappeared mid-take, the take is finalized
+    /// and handed to the library. If the chosen device disappeared while idle, the picker
+    /// falls back to the system default and says so.
+    func applyDeviceList(_ found: [AudioInputDevice], defaultID: UInt32) {
+        let previous = availableInputs
+        availableInputs = found
+        func name(_ id: UInt32) -> String { previous.first { $0.id == id }?.name ?? "The microphone" }
+        if isRecording, let active = activeDeviceID, !found.contains(where: { $0.id == active }) {
+            let lost = name(active)
+            let wasChecking = checking
+            let saved = stopRecording()
+            permissionError = wasChecking
+                ? "\(lost) was disconnected during the check."
+                : saved == nil
+                    ? "\(lost) was disconnected before any audio arrived."
+                    : "\(lost) was disconnected. The audio recorded before that was saved."
+            interruptedTake = saved
+        }
+        guard !found.contains(where: { $0.id == selectedInputId }) else { return }
+        let lostSelection = selectedInputId == 0 ? nil : name(selectedInputId)
+        let replacement = found.contains { $0.id == defaultID } ? defaultID : found.first?.id ?? 0
+        let error = permissionError
+        selectedInputId = replacement
+        permissionError = error
+        if let lostSelection {
+            let now = found.first { $0.id == replacement }?.name ?? "no input"
+            deviceNotice = "\(lostSelection) is no longer available. Switched to \(now)."
+        }
+    }
+
+    /// The engine reports a configuration change when its device is removed, changes format
+    /// or the default input changes underneath it. Keep what was recorded and explain.
+    func handleConfigurationChange() {
+        guard isRecording else { return }
+        let wasChecking = checking
+        let saved = stopRecording()
+        permissionError = wasChecking
+            ? "The input device changed during the check. Run Check Mic again."
+            : saved == nil
+                ? "The input device changed before any audio arrived. Try again."
+                : "The input device changed during the take. The audio recorded before that was saved."
+        interruptedTake = saved
+    }
+
+    nonisolated static func inputDevices() -> [AudioInputDevice] {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -45,12 +114,12 @@ final class AudioRecorder: ObservableObject {
         )
         var dataSize: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &propertyAddress, 0, nil, &dataSize) == noErr else {
-            return
+            return []
         }
         let deviceCount = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
         var deviceIDs = [AudioDeviceID](repeating: 0, count: deviceCount)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &propertyAddress, 0, nil, &dataSize, &deviceIDs) == noErr else {
-            return
+            return []
         }
 
         var found: [AudioInputDevice] = []
@@ -86,14 +155,10 @@ final class AudioRecorder: ObservableObject {
                 found.append(AudioInputDevice(id: id, name: name))
             }
         }
-        self.availableInputs = found
-        if !found.contains(where: { $0.id == selectedInputId }) {
-            let preferred = Self.defaultInput()
-            selectedInputId = found.contains { $0.id == preferred } ? preferred : found.first?.id ?? 0
-        }
+        return found
     }
 
-    private static func defaultInput() -> AudioDeviceID {
+    nonisolated static func defaultInput() -> AudioDeviceID {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var id: AudioDeviceID = 0
@@ -103,10 +168,12 @@ final class AudioRecorder: ObservableObject {
     }
 
     // Passing nil runs the same conversion and meter without ever opening a file.
-    func requestPermissionAndStart(to destinationURL: URL?) {
+    func requestPermissionAndStart(to destinationURL: URL?, script: CalibrationScript? = nil) {
         guard !busy else { return }
         permissionError = nil
+        deviceNotice = nil
         checkResult = nil
+        activeScript = script
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             startRecording(to: destinationURL)
@@ -125,7 +192,7 @@ final class AudioRecorder: ObservableObject {
         }
     }
 
-    private static let permissionMessage = "Enable VoiceShadows in System Settings > Privacy & Security > Microphone."
+    static let permissionMessage = "VoiceShadows doesn’t have microphone access. Turn it on in System Settings > Privacy & Security > Microphone."
 
     private func startRecording(to destinationURL: URL?) {
         guard !AVAudioApplication.shared.isInputMuted else {
@@ -147,7 +214,13 @@ final class AudioRecorder: ObservableObject {
         do {
             let capture = try InputCapture(format: format, destination: destinationURL)
             self.engine = engine
-            begin(capture: capture, url: destinationURL)
+            let device = selectedInputId != 0 ? selectedInputId : Self.defaultInput()
+            begin(capture: capture, url: destinationURL, script: activeScript, device: device)
+            configurationObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.handleConfigurationChange() }
+            }
 
             // A closure inheriting MainActor isolation traps on the first live input buffer.
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
@@ -165,9 +238,11 @@ final class AudioRecorder: ObservableObject {
     }
 
     /// Resets the meters and takes ownership of a capture. Tests drive this without an audio engine.
-    func begin(capture: InputCapture, url: URL?) {
+    func begin(capture: InputCapture, url: URL?, script: CalibrationScript? = nil, device: UInt32? = nil) {
         self.capture = capture
         currentURL = url
+        activeScript = script ?? activeScript
+        activeDeviceID = device
         checking = url == nil
         interruptedTake = nil
         peakDb = -96
@@ -188,6 +263,7 @@ final class AudioRecorder: ObservableObject {
             lastBufferTime = now
             elapsedSeconds = meter.seconds
             currentLevelDb = meter.rmsDb
+            recentPeakDb = meter.recentPeakDb
             peakDb = meter.peakDb
             didClip = meter.clipped
             waveformSamples.removeFirst()
@@ -209,6 +285,9 @@ final class AudioRecorder: ObservableObject {
         requesting = false
         timer?.invalidate()
         timer = nil
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        activeDeviceID = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
@@ -221,6 +300,7 @@ final class AudioRecorder: ObservableObject {
         guard let final else { return nil }
         elapsedSeconds = final.seconds
         currentLevelDb = -96
+        recentPeakDb = -96
         waveformSamples = Array(repeating: 0.04, count: 48)
         if checking { checkResult = final }
         let kept = Self.settleTake(at: url, frames: final.frames)
@@ -251,44 +331,88 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
 
+    /// Set while a trimmed preview is being prepared off the main actor.
+    @Published private(set) var loadingURL: URL?
+    /// Tests mute playback.
+    var volume: Float = 1
+
     private var player: AVAudioPlayer?
     private var timer: Timer?
+    private var loadToken: UUID?
 
     func togglePlay(url: URL, start: Double = 0, end: Double = 0) {
-        if isPlaying, playingURL == url {
+        if playingURL == url {
             stop()
             return
         }
 
         stop()
-        do {
-            let p: AVAudioPlayer
-            if start > 0 || end > 0 {
-                let slice = FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID()).wav")
-                defer { try? FileManager.default.removeItem(at: slice) }
-                try WorkspaceStore.extractTrimmedWAV(inputURL: url, outputURL: slice, trimStart: start, trimEnd: end)
-                p = try AVAudioPlayer(data: Data(contentsOf: slice))
-            } else {
-                p = try AVAudioPlayer(contentsOf: url)
-            }
-            p.delegate = self
-            p.prepareToPlay()
-            guard p.play() else { failure = "Playback failed. Check your audio output."; return }
-            self.player = p
-            self.playingURL = url
-            self.duration = p.duration
-            self.currentTime = 0
-            self.isPlaying = true
-            self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, let p = self.player else { return }
-                    self.currentTime = p.currentTime
-                }
-            }
-        } catch {
-            failure = "Could not play audio. " + error.localizedDescription
-            stop()
+        guard start > 0 || end > 0 else {
+            do { try begin(AVAudioPlayer(contentsOf: url), url: url) }
+            catch { fail(error) }
+            return
         }
+        // Slicing a long recording reads the whole selection. Do it off the main actor.
+        let token = UUID()
+        loadToken = token
+        loadingURL = url
+        playingURL = url
+        Task {
+            let sliced = await Task.detached(priority: .userInitiated) {
+                Result { try Self.previewData(url: url, start: start, end: end) }
+            }.value
+            guard loadToken == token else { return }
+            loadingURL = nil
+            do { try begin(AVAudioPlayer(data: sliced.get()), url: url) }
+            catch { fail(error) }
+        }
+    }
+
+    nonisolated static func previewData(url: URL, start: Double, end: Double) throws -> Data {
+        let slice = FileManager.default.temporaryDirectory.appendingPathComponent("vs-preview-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: slice) }
+        try WorkspaceStore.extractTrimmedWAV(inputURL: url, outputURL: slice, trimStart: start, trimEnd: end)
+        return try Data(contentsOf: slice)
+    }
+
+    private func fail(_ error: Error) {
+        failure = "Couldn’t play the audio. The file may have moved or be damaged. (\(error.localizedDescription))"
+        stop()
+    }
+
+    private func begin(_ p: AVAudioPlayer, url: URL) {
+        p.delegate = self
+        p.volume = volume
+        p.prepareToPlay()
+        guard p.play() else {
+            failure = "Playback didn’t start. Check your audio output in Control Center or System Settings > Sound."
+            stop()
+            return
+        }
+        player = p
+        playingURL = url
+        duration = p.duration
+        currentTime = 0
+        isPlaying = true
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let p = self.player else { return }
+                self.currentTime = p.currentTime
+            }
+        }
+    }
+
+    /// J/K/L-style nudges.
+    func skip(by seconds: Double) {
+        guard player != nil else { return }
+        seek(currentTime + seconds)
+    }
+
+    /// Space in a media view: pause or resume the current item without losing its position.
+    func pauseOrResume() -> Bool {
+        guard let player else { return false }
+        if player.isPlaying { player.pause(); isPlaying = false } else { isPlaying = player.play() }
+        return true
     }
 
     func seek(_ time: Double) {
@@ -297,6 +421,8 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        loadToken = nil
+        loadingURL = nil
         timer?.invalidate()
         timer = nil
         player?.stop()
@@ -405,5 +531,34 @@ enum OnDeviceTranscriber {
                 }
             }
         }
+    }
+}
+
+/// Listens for CoreAudio device-list and default-input changes. Removing the listeners in
+/// deinit is safe from any thread.
+final class DeviceObserver: @unchecked Sendable {
+    private let block: AudioObjectPropertyListenerBlock
+    private let selectors: [AudioObjectPropertySelector] = [
+        kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
+    ]
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        block = { _, _ in onChange() }
+        for selector in selectors {
+            var address = Self.address(selector)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
+        }
+    }
+
+    deinit {
+        for selector in selectors {
+            var address = Self.address(selector)
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
+        }
+    }
+
+    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                   mElement: kAudioObjectPropertyElementMain)
     }
 }

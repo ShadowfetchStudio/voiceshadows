@@ -6,9 +6,9 @@ enum StudioTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .record: "mic.fill"
+        case .record: "mic"
         case .inspect: "waveform"
-        case .clone: "text.bubble.fill"
+        case .clone: "text.bubble"
         case .clips: "music.note.list"
         }
     }
@@ -28,69 +28,136 @@ enum StudioAppearance: String, CaseIterable {
 
 @main
 struct VoiceShadowsApp: App {
+    @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var delegate
     @StateObject private var store = WorkspaceStore()
     @StateObject private var recorder = AudioRecorder()
     @StateObject private var player = AudioPlayer()
-    @State private var tab = StudioTab.record
+    @StateObject private var session = StudioSession()
     @Environment(\.colorScheme) private var systemScheme
     @AppStorage("appearance") private var appearance = StudioAppearance.system
 
     var body: some Scene {
         Window("VoiceShadows", id: "studio") {
-            VStack {
-                if let issue = store.libraryIssue {
-                    ContentUnavailableView {
-                        Label("Library Unavailable", systemImage: "externaldrive.badge.exclamationmark")
-                    } description: {
-                        Text(issue)
-                        Text(store.projectRoot.path).textSelection(.enabled).font(.caption)
-                    } actions: {
-                        Button("Try Again") { Task { await store.openLibrary() } }.buttonStyle(.borderedProminent)
-                    }
-                } else if store.libraryReady {
-                    ContentView(tab: $tab, appearance: $appearance)
-                } else {
-                    VStack(spacing: 12) {
-                        ProgressView("Opening voice library…")
-                        Text("If macOS asks, allow VoiceShadows to access the project drive.")
-                        Text(store.dataRoot.path).font(.caption).textSelection(.enabled)
-                    }.foregroundStyle(.secondary)
+            StudioRoot()
+                .onAppear {
+                    delegate.store = store
+                    delegate.recorder = recorder
+                    LaunchTrace.mark("window")
                 }
-            }
-            .task { await store.openLibrary() }
-            .environmentObject(store).environmentObject(recorder).environmentObject(player)
-            .preferredColorScheme(appearance.colorScheme)
-            .frame(minWidth: 900, minHeight: 610)
+                .environmentObject(store).environmentObject(recorder).environmentObject(player)
+                .environmentObject(session)
+                .preferredColorScheme(appearance.colorScheme)
+                .frame(minWidth: 820, minHeight: 560)
         }
         .defaultSize(width: 1160, height: 760)
-        .commands {
-            SidebarCommands()
-            CommandGroup(after: .newItem) {
-                Button("Import Audio…") { store.presentImportWAVPanel() }
-                    .keyboardShortcut("i").disabled(recorder.busy || !store.libraryReady)
-            }
-            CommandMenu("Studio") {
-                ForEach(Array(StudioTab.allCases.enumerated()), id: \.offset) { index, page in
-                    Button(page.rawValue) { tab = page }
-                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
-                        .disabled(recorder.busy || !store.libraryReady)
+        .windowToolbarStyle(.unified)
+        .commands { StudioCommands(store: store, recorder: recorder, player: player, session: session) }
+
+        Settings {
+            StudioSettings(appearance: $appearance)
+                .environmentObject(store).environmentObject(recorder).environmentObject(session)
+                // The grouped form can retain the old override if only the title bar
+                // returns to System. Resolve the live app environment for this scene.
+                .preferredColorScheme(appearance.colorScheme ?? systemScheme)
+        }
+    }
+}
+
+/// Library loading, the unavailable state and the studio itself.
+struct StudioRoot: View {
+    @EnvironmentObject var store: WorkspaceStore
+
+    var body: some View {
+        Group {
+            if let issue = store.libraryIssue {
+                ContentUnavailableView {
+                    Label("Library Unavailable", systemImage: "externaldrive.badge.exclamationmark")
+                } description: {
+                    Text(issue)
+                    Text(store.projectRoot.path).textSelection(.enabled).font(.caption)
+                } actions: {
+                    Button("Try Again") { Task { await store.openLibrary() } }
+                        .buttonStyle(.borderedProminent)
+                    Button("Use a Library in My User Folder") { Task { await store.useStandardLibrary() } }
+                        .help("Opens or creates a library in ~/Library/Application Support/VoiceShadows. Nothing is moved or deleted.")
                 }
+            } else if store.libraryReady {
+                ContentView()
+            } else {
+                VStack(spacing: 12) {
+                    ProgressView("Opening voice library…")
+                    Text("If macOS asks, allow VoiceShadows to access the drive that holds your library.")
+                    Text(store.dataRoot.path).font(.caption).textSelection(.enabled)
+                }.foregroundStyle(.secondary)
             }
         }
-        Settings {
-            Form {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(StudioAppearance.allCases, id: \.self) { Text($0.rawValue) }
-                }.pickerStyle(.segmented)
-                Text("VoiceShadows stores recordings, transcripts and clips in VoiceData on this Mac.")
-                    .foregroundStyle(.secondary)
-                Button("Show Library in Finder") { NSWorkspace.shared.open(store.dataRoot) }
-                    .disabled(!store.libraryReady)
+        .onChange(of: store.libraryReady || store.libraryIssue != nil) { LaunchTrace.mark("library") }
+        .task { await store.openLibrary() }
+    }
+}
+
+struct StudioCommands: Commands {
+    @ObservedObject var store: WorkspaceStore
+    @ObservedObject var recorder: AudioRecorder
+    @ObservedObject var player: AudioPlayer
+    @ObservedObject var session: StudioSession
+
+    private var locked: Bool { recorder.busy || !store.libraryReady }
+
+    var body: some Commands {
+        SidebarCommands()
+        InspectorCommands()
+        CommandGroup(replacing: .newItem) {
+            Button("New Recording") { session.tab = .record }
+                .keyboardShortcut("n").disabled(locked)
+            Button("Import Audio…") { store.presentImportWAVPanel() }
+                .keyboardShortcut("o").disabled(locked)
+        }
+        CommandGroup(replacing: .importExport) {
+            Button("Export Clip…") { session.exportSelectedClip(store: store) }
+                .keyboardShortcut("e").disabled(!session.canExport(store: store))
+        }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button(session.tab == .clips ? "Move Clip to Trash…" : "Remove Voice…") { session.requestDelete(store: store) }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(locked || !session.canDelete(store: store))
+        }
+        CommandGroup(before: .sidebar) {
+            ForEach(Array(StudioTab.allCases.enumerated()), id: \.offset) { index, page in
+                Button(page.rawValue) { session.tab = page }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                    .disabled(locked)
             }
-            .formStyle(.grouped).frame(width: 420, height: 190)
-            // The grouped form can retain the old override if only the title bar
-            // returns to System. Resolve the live app environment for this scene.
-            .preferredColorScheme(appearance.colorScheme ?? systemScheme)
+            Divider()
+        }
+        CommandMenu("Recording") {
+            Button(recorder.checking ? "End Microphone Check" : recorder.isRecording ? "Stop and Save Take" : "Record") {
+                if recorder.checking { recorder.stopRecording() }
+                else { session.toggleRecording(store: store, recorder: recorder, player: player) }
+            }
+            .keyboardShortcut("r")
+            .disabled(!store.libraryReady || recorder.requesting || (!recorder.isRecording && !session.canRecord))
+            Button("Check Microphone") { session.checkMicrophone(recorder: recorder, player: player) }
+                .keyboardShortcut("r", modifiers: [.command, .option]).disabled(locked)
+            Button("Refresh Inputs") { recorder.refreshInputDevices() }.disabled(recorder.busy)
+        }
+        CommandMenu("Speech") {
+            Button("Generate Speech") { session.generate(store: store) }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(locked || store.isGenerating || session.generationIssue(store: store) != nil)
+            Button("Cancel Generation") { store.cancelGeneration() }
+                .keyboardShortcut(".", modifiers: .command).disabled(!store.isGenerating)
+            Divider()
+            // Space, J and L are handled in the window so they never steal typing.
+            Button("Play or Pause (Space)") { _ = session.playPause(store: store, player: player) }
+                .disabled(locked)
+            Button("Stop Playback") { player.stop() }.disabled(player.playingURL == nil)
+        }
+        CommandGroup(replacing: .help) {
+            Button("Set Up Voice Engine…") { session.showEngineSetup = true }
+            Divider()
+            Link("VoiceShadows on GitHub", destination: URL(string: "https://github.com/ShadowfetchStudio/voiceshadows")!)
         }
     }
 }
@@ -99,184 +166,403 @@ struct ContentView: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var recorder: AudioRecorder
     @EnvironmentObject var player: AudioPlayer
-    @Binding var tab: StudioTab
-    @State private var passage = CalibrationScript.all[0]
-    @State private var script = ""
-    @State private var settings = SynthesisSettings()
-    @State private var query = ""
+    @EnvironmentObject var session: StudioSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("didOfferEngineSetup") private var didOfferEngineSetup = false
     @State private var drop = false
-    @State private var removal: VoiceReference?
-    @Binding var appearance: StudioAppearance
 
     var body: some View {
         NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 205, ideal: 236, max: 330)
-                .navigationTitle("VoiceShadows")
+            StudioSidebar()
+                .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 330)
         } detail: {
             VStack(spacing: 0) {
-                if let message = store.errorBanner ?? store.statusBanner {
-                    HStack {
-                        Image(systemName: store.errorBanner == nil ? "info.circle" : "exclamationmark.triangle")
-                        Text(message).textSelection(.enabled)
-                        Spacer()
-                        Button("Dismiss", systemImage: "xmark.circle.fill") {
-                            store.errorBanner = nil
-                            store.statusBanner = nil
-                        }.labelStyle(.iconOnly).buttonStyle(.plain)
-                    }.padding(12).background((store.errorBanner == nil ? Color.accentColor : .orange).opacity(0.1))
-                }
+                StudioBanner()
                 Group {
-                    switch tab {
-                    case .record: RecordingView(passage: $passage)
+                    switch session.tab {
+                    case .record: RecordingView()
                     case .inspect:
                         if let ref = store.selectedReference {
                             VoiceEditor(voice: Binding(get: { store.references.first { $0.id == ref.id } ?? ref },
-                                set: { store.selectedReference = $0 }), tab: $tab, removal: $removal).id(ref.id)
+                                                       set: { store.selectedReference = $0 })).id(ref.id)
                         } else {
                             ContentUnavailableView {
                                 Label("No Voice Selected", systemImage: "waveform")
                             } description: {
-                                Text("Record a passage or drop an audio file here.")
+                                Text("Record a passage or import an audio file to create a voice.")
                             } actions: {
-                                Button("Go to Record") { tab = .record }
+                                Button("Record a Voice") { session.tab = .record }.buttonStyle(.borderedProminent)
+                                Button("Import Audio…") { store.presentImportWAVPanel() }
                             }
                         }
-                    case .clone: SpeechView(script: $script, settings: $settings, tab: $tab)
-                    case .clips: ClipsView(script: $script, settings: $settings, tab: $tab)
+                    case .clone: SpeechView()
+                    case .clips: ClipsView()
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if store.isGenerating {
-                    HStack {
-                        ProgressView(value: store.generationProgress).frame(width: 140)
-                        Text(store.generationMessage)
-                        Spacer()
-                        Button("Cancel") { store.cancelGeneration() }
-                    }.padding().background(.bar)
-                }
+                if store.isGenerating { GenerationBar() }
             }
-            .navigationTitle(tab.rawValue)
-            .toolbar {
-                Button("Import Audio", systemImage: "square.and.arrow.down") { store.presentImportWAVPanel() }
-                    .disabled(recorder.busy).help("Import audio (⌘I)")
-                Menu("Appearance", systemImage: "circle.lefthalf.filled") {
-                    Picker("Appearance", selection: $appearance) {
-                        ForEach(StudioAppearance.allCases, id: \.self) { Text($0.rawValue) }
-                    }.pickerStyle(.inline)
-                }.accessibilityLabel("Appearance").help("Window appearance")
-                SettingsLink { Label("Settings", systemImage: "gearshape") }
-            }
+            .navigationTitle(session.tab.rawValue)
+            .navigationSubtitle(store.selectedReference.map { "Voice: \($0.name.isEmpty ? "Untitled" : $0.name)" } ?? "")
+            .toolbar { toolbar }
         }
+        .searchable(text: $session.query, placement: .toolbar, prompt: "Search voices and clips")
+        .onKeyPress(.space) {
+            guard !Self.isEditingText else { return .ignored }
+            return session.playPause(store: store, player: player) ? .handled : .ignored
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "jklJKL"), phases: .down) { press in
+            guard !Self.isEditingText, session.tab == .clips || session.tab == .inspect, player.playingURL != nil
+            else { return .ignored }
+            switch press.characters.lowercased() {
+            case "j": player.skip(by: -5)
+            case "l": player.skip(by: 5)
+            default: _ = player.pauseOrResume()
+            }
+            return .handled
+        }
+        .sheet(isPresented: $session.showEngineSetup) { EngineSetupView(presentedAsSheet: true) }
         .onChange(of: player.failure) {
             if let message = player.failure { store.errorBanner = message; player.failure = nil }
         }
         .onChange(of: store.references.count) { old, new in
-            if new > old { query = ""; tab = .inspect }
+            if new > old { session.query = ""; if !recorder.busy { session.tab = .inspect } }
         }
-        .onChange(of: tab) { player.stop() }
+        .onChange(of: session.tab) { player.stop() }
         .onChange(of: store.selectedReferenceId) { player.stop() }
         .onChange(of: store.generatedClips.count) { old, new in
-            if new > old && tab == .clone { tab = .clips }
+            guard new > old, let newest = store.generatedClips.first else { return }
+            session.selectedClipID = newest.id
+            if session.tab == .clone { session.tab = .clips }
+        }
+        .onChange(of: recorder.interruptedTake) { _, url in
+            guard let url else { return }
+            let script = recorder.activeScript ?? session.recordingScript
+            recorder.interruptedTake = nil
+            Task { await store.registerRecordedTake(url: url, script: script) }
+        }
+        .onChange(of: store.engineChecked) {
+            // Offer setup once, on the first launch without an engine.
+            if store.engineChecked && !store.engineReady && !didOfferEngineSetup {
+                didOfferEngineSetup = true
+                session.showEngineSetup = true
+            }
         }
         .dropDestination(for: URL.self) { urls, _ in
             guard !recorder.busy else { return false }
-            for url in urls {
-                if ["wav", "mp3", "m4a", "aif", "aiff", "flac"].contains(url.pathExtension.lowercased()) {
-                    store.importAudioFile(from: url)
-                } else { store.errorBanner = "Drop a WAV, MP3, M4A, AIFF or FLAC file." }
-            }
-            return !urls.isEmpty
+            let audio = urls.filter { WorkspaceStore.importableExtensions.contains($0.pathExtension.lowercased()) }
+            if audio.count < urls.count { store.errorBanner = "Drop WAV, MP3, M4A, AIFF or FLAC files." }
+            store.importAudioFiles(audio)
+            return !audio.isEmpty
         } isTargeted: { drop = $0 }
         .overlay {
             if drop && !recorder.busy {
                 Label("Drop audio to import", systemImage: "waveform.badge.plus")
-                    .font(.title2).padding(30).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                    .font(.title2).padding(32).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                     .allowsHitTesting(false)
+                    .transition(reduceMotion ? .identity : .opacity)
             }
         }
-        .alert(item: $removal) { ref in
-            Alert(title: Text("Remove “\(ref.name)” from Voices?"),
-                  message: Text("The library recording moves to Trash. Generated clips stay in your library."),
-                  primaryButton: .destructive(Text("Move to Trash")) {
-                      player.stop()
-                      store.deleteReference(ref)
-                  }, secondaryButton: .cancel())
+        .confirmationDialog(
+            "Remove “\(session.voiceRemoval?.name ?? "")” from Voices?",
+            isPresented: Binding(get: { session.voiceRemoval != nil }, set: { if !$0 { session.voiceRemoval = nil } }),
+            presenting: session.voiceRemoval
+        ) { ref in
+            Button("Move to Trash", role: .destructive) {
+                player.stop()
+                store.deleteReference(ref)
+            }
+        } message: { _ in
+            Text("The recording moves to the Trash, and its trim and transcript are removed. Clips made with it stay in your library.")
         }
     }
 
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            List(selection: $tab) {
-                Section("Studio") {
-                    ForEach(StudioTab.allCases) { page in
-                        Label(page.rawValue, systemImage: page.icon)
-                            .badge(page == .clips ? store.generatedClips.count : 0)
-                            .tag(page)
-                    }
+    /// Space, J, K and L only control playback when no text field or editor has focus.
+    private static var isEditingText: Bool {
+        NSApp.keyWindow?.firstResponder is NSText
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            EngineStatusButton()
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { store.presentImportWAVPanel() } label: {
+                Label("Import Audio", systemImage: "square.and.arrow.down")
+            }
+            .disabled(recorder.busy).help("Import an audio file as a voice (⌘O)")
+            switch session.tab {
+            case .clips:
+                Button { session.exportSelectedClip(store: store) } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
                 }
-                Section("Voices · \(store.references.count)") {
-                    if store.references.isEmpty {
-                        Text("Record a take or drop audio here.").foregroundStyle(.secondary).font(.callout)
-                    } else {
-                        TextField("Search voices", text: $query).textFieldStyle(.roundedBorder)
-                            .selectionDisabled()
-                        let results = store.references.filter { $0.matches(query) }
-                        if results.isEmpty { Text("No matching voices").foregroundStyle(.secondary) }
-                        ForEach(results) { voice in
-                            Button {
+                .disabled(!session.canExport(store: store)).help("Export the selected clip as WAV (⌘E)")
+                Button { session.showClipInspector.toggle() } label: {
+                    Label("Clip Details", systemImage: "info.circle")
+                }
+                .help("Show or hide the clip details (⌥⌘I)")
+            case .clone:
+                Button { session.generate(store: store) } label: {
+                    Label("Generate", systemImage: "waveform")
+                }
+                .disabled(store.isGenerating || session.generationIssue(store: store) != nil)
+                .help("Generate speech with the selected voice (⌘↩)")
+            default:
+                EmptyView()
+            }
+        }
+    }
+}
+
+/// Sidebar: studio pages, then the voice library.
+struct StudioSidebar: View {
+    @EnvironmentObject var store: WorkspaceStore
+    @EnvironmentObject var recorder: AudioRecorder
+    @EnvironmentObject var player: AudioPlayer
+    @EnvironmentObject var session: StudioSession
+
+    enum Item: Hashable {
+        case page(StudioTab)
+        case voice(UUID)
+    }
+
+    private var selection: Binding<Item?> {
+        Binding {
+            if session.tab == .inspect, let id = store.selectedReferenceId { return .voice(id) }
+            return .page(session.tab)
+        } set: { item in
+            switch item {
+            case .page(let page): session.tab = page
+            case .voice(let id):
+                store.selectedReferenceId = id
+                store.saveLibrary()
+                if session.tab != .clone { session.tab = .inspect }
+            case nil: break
+            }
+        }
+    }
+
+    var body: some View {
+        let results = store.references.filter { $0.matches(session.query) }
+        List(selection: selection) {
+            Section("Studio") {
+                ForEach(StudioTab.allCases) { page in
+                    Label(page.rawValue, systemImage: page.icon)
+                        .badge(page == .clips ? store.generatedClips.count : 0)
+                        .tag(Item.page(page))
+                }
+            }
+            Section {
+                if store.references.isEmpty {
+                    Text("Record a take or drop audio here.").foregroundStyle(.secondary).font(.callout)
+                } else if results.isEmpty {
+                    Text("No voices match “\(session.query)”.").foregroundStyle(.secondary).font(.callout)
+                }
+                ForEach(results) { voice in
+                    VoiceRow(voice: voice, current: voice.id == store.selectedReferenceId)
+                        .tag(Item.voice(voice.id))
+                        .contextMenu {
+                            Button("Edit Voice") { selection.wrappedValue = .voice(voice.id) }
+                            Button("Use for Speech") {
                                 store.selectedReferenceId = voice.id
                                 store.saveLibrary()
-                                if tab != .clone { tab = .inspect }
-                            } label: {
-                                HStack {
-                                    Image(systemName: voice.source == .recorded ? "mic" : "waveform")
-                                        .foregroundStyle(Color.accentColor).frame(width: 20)
-                                    VStack(alignment: .leading) {
-                                        Text(voice.name.isEmpty ? "Untitled" : voice.name).lineLimit(1)
-                                        Text(String(format: "%.1fs · %@", voice.effectiveDuration, voice.isReadyForCloning && !voice.needsTranscriptReview ? "Ready" : "Needs review"))
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if voice.id == store.selectedReferenceId {
-                                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                                    }
-                                }.contentShape(Rectangle()).padding(.vertical, 3)
-                            }.buttonStyle(.plain).selectionDisabled()
-                            .contextMenu {
-                                Button("Show in Finder") { reveal(store.audioURL(for: voice)) }
-                                Button("Remove…", role: .destructive) { removal = voice }.disabled(store.isGenerating)
+                                session.tab = .clone
                             }
+                            Divider()
+                            Button("Show in Finder") { reveal(store.audioURL(for: voice)) }
+                            Divider()
+                            Button("Remove…", role: .destructive) { session.voiceRemoval = voice }
+                                .disabled(store.isGenerating)
                         }
+                }
+            } header: {
+                HStack {
+                    Text("Voices")
+                    Spacer()
+                    Text("\(store.references.count)").monospacedDigit()
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .disabled(recorder.busy)
+    }
+}
+
+struct VoiceRow: View {
+    let voice: VoiceReference
+    let current: Bool
+
+    var body: some View {
+        let ready = voice.isReadyForCloning && !voice.needsTranscriptReview
+        HStack(spacing: 8) {
+            Image(systemName: voice.source == .recorded ? "mic" : "waveform")
+                .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(voice.name.isEmpty ? "Untitled" : voice.name).lineLimit(1)
+                Label(String(format: "%.1f s · %@", voice.effectiveDuration, ready ? "Ready" : "Needs review"),
+                      systemImage: ready ? "checkmark.circle" : "exclamationmark.circle")
+                    .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer(minLength: 4)
+            if current {
+                Image(systemName: "checkmark").foregroundStyle(.tint)
+                    .help("Voice used for speech").accessibilityLabel("Current voice")
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The toolbar engine indicator: one glance says whether generation can run.
+struct EngineStatusButton: View {
+    @EnvironmentObject var store: WorkspaceStore
+    @EnvironmentObject var session: StudioSession
+    @State private var details = false
+
+    var body: some View {
+        let state = store.engineState
+        Button { details.toggle() } label: {
+            Label(state.title, systemImage: state.symbol)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Self.tint(state))
+        }
+        .help(state.detail)
+        .accessibilityLabel("Voice engine")
+        .accessibilityValue(state.title)
+        .popover(isPresented: $details, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(state.title, systemImage: state.symbol).font(.headline)
+                Text(state.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                LabeledContent("Engine folder") {
+                    Text(store.runtimeDir.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                }.font(.callout)
+                HStack {
+                    Button("Check Again") { store.checkEngineStatus() }
+                    Spacer()
+                    if case .needsSetup = state {
+                        Button("Set Up…") { details = false; session.showEngineSetup = true }.buttonStyle(.borderedProminent)
+                    } else if case .failed = state {
+                        Button("Set Up…") { details = false; session.showEngineSetup = true }
                     }
                 }
-            }.listStyle(.sidebar).disabled(recorder.busy)
-            Divider()
-            Button { store.checkEngineStatus() } label: {
-                HStack {
-                    Image(systemName: "cpu").foregroundStyle(store.engineReady ? Color.green : .orange)
-                    Text(store.engineReady ? "Local engine ready" : "Check engine").font(.callout)
-                    Spacer()
-                    Image(systemName: "arrow.clockwise").font(.caption)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(16).help(store.engineStatusMessage)
+            }.padding(16).frame(width: 340)
         }
+    }
+
+    static func tint(_ state: EngineState) -> Color {
+        switch state {
+        case .ready: .green
+        case .busy, .checking: .secondary
+        case .needsSetup, .failed: .orange
+        }
+    }
+}
+
+/// One line of feedback above the page with the next step as a button.
+struct StudioBanner: View {
+    @EnvironmentObject var store: WorkspaceStore
+    @EnvironmentObject var session: StudioSession
+
+    var body: some View {
+        if let message = store.errorBanner ?? store.statusBanner {
+            let isError = store.errorBanner != nil
+            HStack(spacing: 12) {
+                Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                    .foregroundStyle(isError ? Color.orange : Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if let action = store.bannerAction { actionButton(action) }
+                Button("Dismiss", systemImage: "xmark") {
+                    store.errorBanner = nil
+                    store.statusBanner = nil
+                }
+                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Dismiss")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(isError ? AnyShapeStyle(Color.orange.opacity(0.12)) : AnyShapeStyle(.bar))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(isError ? "Problem" : "Status")
+            Divider()
+        }
+    }
+
+    @ViewBuilder private func actionButton(_ action: BannerAction) -> some View {
+        switch action {
+        case .retryGeneration:
+            Button("Try Again") { store.retryLastGeneration() }.disabled(store.isGenerating)
+        case .openEngineSetup:
+            Button("Set Up Engine…") { session.showEngineSetup = true }
+        case .showInFinder(let url):
+            Button("Show in Finder") { reveal(url) }
+        case .openPrivacy(let pane):
+            Button("Open Privacy Settings") { NSWorkspace.shared.open(pane.url) }
+        }
+    }
+}
+
+/// Generation progress with time and Cancel, pinned to the bottom of the window.
+struct GenerationBar: View {
+    @EnvironmentObject var store: WorkspaceStore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 16) {
+                ProgressView(value: store.generationProgress)
+                    .frame(width: 180)
+                    .accessibilityLabel("Generation progress")
+                    .accessibilityValue("\(Int(store.generationProgress * 100)) percent")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.generationMessage).lineLimit(1)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(Self.caption(progress: store.generationProgress, started: store.generationStartedAt, now: context.date))
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) { store.cancelGeneration() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Stop generating (⌘.)")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+        }
+        .background(.bar)
+    }
+
+    static func caption(progress: Double, started: Date?, now: Date) -> String {
+        let percent = "\(Int((progress * 100).rounded())) %"
+        guard let started else { return percent }
+        let elapsed = Int(now.timeIntervalSince(started))
+        return "\(percent) · \(elapsed / 60):\(String(format: "%02d", elapsed % 60)) elapsed"
     }
 }
 
 func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
 
 extension View {
+    /// A grouped content section on the window background.
     func panel() -> some View {
-        padding(20).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(.primary.opacity(0.08)))
+        padding(16)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(nsColor: .separatorColor)))
     }
-}
 
-extension View {
     @ViewBuilder func primaryControl() -> some View {
         if #available(macOS 26, *) {
             self.buttonStyle(.glassProminent)
         } else {
             self.buttonStyle(.borderedProminent)
+        }
+    }
+
+    /// Liquid Glass for floating control bars on macOS 26 and later, the bar material before.
+    @ViewBuilder func transportSurface() -> some View {
+        if #available(macOS 26, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+        } else {
+            self.background(.bar, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(nsColor: .separatorColor)))
         }
     }
 }

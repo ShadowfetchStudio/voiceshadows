@@ -3,6 +3,59 @@ import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
+/// A follow-up the banner offers next to its message.
+enum BannerAction: Equatable {
+    case retryGeneration
+    case openEngineSetup
+    case showInFinder(URL)
+    case openPrivacy(PrivacyPane)
+}
+
+enum PrivacyPane: String {
+    case microphone = "Privacy_Microphone"
+    case speechRecognition = "Privacy_SpeechRecognition"
+
+    var url: URL {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?\(rawValue)")!
+    }
+}
+
+/// The engine as the user sees it. Generation starts a fresh engine process each time.
+enum EngineState: Equatable {
+    case checking
+    case ready(String)
+    case needsSetup(String)
+    case busy(String)
+    case failed(String)
+
+    var title: String {
+        switch self {
+        case .checking: "Checking engine…"
+        case .ready: "Engine ready"
+        case .needsSetup: "Set up voice engine"
+        case .busy: "Generating…"
+        case .failed: "Last generation failed"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .checking: "Looking for the local voice engine."
+        case .ready(let text), .needsSetup(let text), .busy(let text), .failed(let text): text
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .checking: "hourglass"
+        case .ready: "checkmark.circle.fill"
+        case .needsSetup: "wrench.and.screwdriver"
+        case .busy: "waveform"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+    }
+}
+
 @MainActor
 final class WorkspaceStore: ObservableObject {
     @Published var references: [VoiceReference] = []
@@ -14,43 +67,61 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var libraryReady = false
     private var openingLibrary = false
     @Published var engineReady = false
-    @Published var engineStatusMessage = "Checking local Qwen3-TTS engine…"
+    @Published private(set) var engineChecked = false
+    @Published var engineStatusMessage = "Checking the local voice engine…"
+    @Published private(set) var engineInspection: EngineInspection?
+    /// The last generation failure, cleared by the next successful start.
+    @Published private(set) var lastGenerationFailure: String?
     @Published var isGenerating = false
     @Published var generationProgress: Double = 0
     @Published var generationMessage = ""
+    @Published private(set) var generationStartedAt: Date?
     @Published var isTranscribing = false
-    @Published var statusBanner: String?
-    @Published var errorBanner: String?
+    @Published private(set) var importsInProgress = 0
+    @Published var statusBanner: String? { didSet { bannerAction = nil } }
+    @Published var errorBanner: String? { didSet { bannerAction = nil } }
+    @Published var bannerAction: BannerAction?
 
-    let projectRoot: URL
-    let dataRoot: URL
-    let referencesDir: URL
-    let outputsDir: URL
-    let runtimeDir: URL
-    let engineScriptURL: URL
-    let setupScriptURL: URL
-    private let libraryFileURL: URL
+    @Published private(set) var locations: StudioLocations
+    var projectRoot: URL { locations.home }
+    var dataRoot: URL { locations.dataRoot }
+    var referencesDir: URL { dataRoot.appendingPathComponent("references", isDirectory: true) }
+    var outputsDir: URL { dataRoot.appendingPathComponent("outputs", isDirectory: true) }
+    var runtimeDir: URL { locations.runtimeDir }
+    var engineScriptURL: URL { locations.engineScript }
+    var setupScriptURL: URL { locations.setupScript }
+    private var libraryFileURL: URL { dataRoot.appendingPathComponent("library.json") }
     private let requireEngineSource: Bool
+    private let defaults: UserDefaults
 
     private var activeProcess: Process?
+    private var lastRequest: (script: String, settings: SynthesisSettings)?
 
     convenience init() {
-        self.init(root: Self.resolveProjectRoot(), requireEngineSource: true)
+        let locations = StudioLocations.resolve()
+        // Only a checkout needs its project folder. The standard layout creates its own folder.
+        self.init(locations: locations, requireEngineSource: locations.isCheckout)
     }
 
-    init(root: URL, requireEngineSource: Bool = false) {
+    convenience init(root: URL, requireEngineSource: Bool = false) {
+        self.init(locations: .checkout(root), requireEngineSource: requireEngineSource)
+    }
+
+    init(locations: StudioLocations, requireEngineSource: Bool = false, defaults: UserDefaults = .standard) {
+        self.locations = locations
         self.requireEngineSource = requireEngineSource
-        self.projectRoot = root
-        self.dataRoot = root.appendingPathComponent("VoiceData", isDirectory: true)
-        self.referencesDir = dataRoot.appendingPathComponent("references", isDirectory: true)
-        self.outputsDir = dataRoot.appendingPathComponent("outputs", isDirectory: true)
-        self.runtimeDir = root.appendingPathComponent(".runtime", isDirectory: true)
-        self.engineScriptURL = root.appendingPathComponent("runtime/engine.py")
-        self.setupScriptURL = root.appendingPathComponent("runtime/setup.sh")
-        self.libraryFileURL = dataRoot.appendingPathComponent("library.json")
+        self.defaults = defaults
     }
 
     private enum LibraryError: Error { case missingProject }
+
+    var engineState: EngineState {
+        if isGenerating { return .busy(generationMessage) }
+        if !engineChecked { return .checking }
+        if !engineReady { return .needsSetup(engineStatusMessage) }
+        if let lastGenerationFailure { return .failed(lastGenerationFailure) }
+        return .ready(engineStatusMessage)
+    }
 
     func openLibrary() async {
         guard !openingLibrary && !libraryReady else { return }
@@ -58,7 +129,10 @@ final class WorkspaceStore: ObservableObject {
         defer { openingLibrary = false }
         libraryIssue = nil
         do {
-            let opened = try await Task.detached(priority: .userInitiated) { try self.readLibrary() }.value
+            let data = dataRoot, script = engineScriptURL, require = requireEngineSource
+            let opened = try await Task.detached(priority: .userInitiated) {
+                try Self.readLibrary(dataRoot: data, engineScript: script, requireEngineSource: require)
+            }.value
             references = opened.library.references
             generatedClips = opened.library.generatedClips
             unavailableReferences = opened.unavailableReferences
@@ -67,12 +141,58 @@ final class WorkspaceStore: ObservableObject {
                 statusBanner = "Some voice files are unavailable. Return them to VoiceData/references and reopen VoiceShadows. Your transcripts are saved."
             }
             selectedReferenceId = references.first { $0.id == opened.library.selectedReferenceId }?.id ?? references.first?.id
-            checkEngineStatus()
             libraryReady = true
+            let temporary = FileManager.default.temporaryDirectory, outputs = outputsDir
+            Task.detached(priority: .background) {
+                _ = Self.removeStaleTemporaryFiles(temporary: temporary, outputs: outputs)
+            }
+            await refreshEngineStatus()
         } catch LibraryError.missingProject {
-            libraryIssue = "Connect the drive containing the VoiceShadows project, or rebuild the app from its new location."
+            libraryIssue = "VoiceShadows can’t find its project folder. Connect the drive that holds it and try again, or use a library in your user folder instead."
         } catch {
             libraryIssue = "Your library could not be opened. Check VoiceData/library.json and folder access. " + error.localizedDescription
+        }
+    }
+
+    /// Switches from a missing checkout to the per-user library. Never moves or copies files.
+    func useStandardLibrary() async {
+        defaults.set(true, forKey: StudioLocations.standardLibraryDefaultsKey)
+        locations = StudioLocations.resolve(chosenRuntime: defaults.string(forKey: StudioLocations.runtimeDefaultsKey),
+                                            preferStandard: true)
+        libraryReady = false
+        await openLibrary()
+    }
+
+    /// Uses an existing runtime folder, for example one created by setup.sh elsewhere.
+    @discardableResult
+    func useRuntimeFolder(_ folder: URL?) async -> EngineInspection {
+        if let folder {
+            defaults.set(folder.standardizedFileURL.path, forKey: StudioLocations.runtimeDefaultsKey)
+        } else {
+            defaults.removeObject(forKey: StudioLocations.runtimeDefaultsKey)
+        }
+        locations = locations.withRuntime(folder)
+        return await refreshEngineStatus()
+    }
+
+    func presentRuntimeFolderPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Voice Engine Folder"
+        panel.message = "Choose a folder created by VoiceShadows setup. It contains venv, model and ready.json."
+        panel.prompt = "Use Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = runtimeDir.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        Task {
+            let result = await useRuntimeFolder(folder)
+            if result.ready {
+                statusBanner = "Using the voice engine in “\(folder.lastPathComponent)”."
+            } else {
+                errorBanner = result.summary
+                bannerAction = .openEngineSetup
+            }
         }
     }
 
@@ -117,21 +237,22 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func checkEngineStatus() {
-        let fm = FileManager.default
-        let python = runtimeDir.appendingPathComponent("venv/bin/python")
-        let ready = runtimeDir.appendingPathComponent("ready.json")
-        let config = runtimeDir.appendingPathComponent("model/config.json")
+        Task { await refreshEngineStatus() }
+    }
 
-        if fm.isExecutableFile(atPath: python.path),
-           fm.fileExists(atPath: ready.path),
-           fm.fileExists(atPath: config.path),
-           fm.fileExists(atPath: engineScriptURL.path) {
-            engineReady = true
-            engineStatusMessage = "Qwen3-TTS 1.7B Base · Apple Silicon MLX"
-        } else {
-            engineReady = false
-            engineStatusMessage = "Local MLX engine not initialized. Run runtime/setup.sh."
-        }
+    /// Inspects the runtime folder off the main actor. Starts no process.
+    @discardableResult
+    func refreshEngineStatus() async -> EngineInspection {
+        let runtime = runtimeDir, script = engineScriptURL
+        let inspection = await Task.detached(priority: .utility) {
+            EngineInspection.inspect(runtimeDir: runtime, engineScript: script)
+        }.value
+        guard runtime == runtimeDir else { return inspection }
+        engineInspection = inspection
+        engineReady = inspection.ready
+        engineStatusMessage = inspection.summary
+        engineChecked = true
+        return inspection
     }
 
     func makeNewRecordingURL() -> URL {
@@ -139,10 +260,23 @@ final class WorkspaceStore: ObservableObject {
         return referencesDir.appendingPathComponent(filename)
     }
 
-    func registerRecordedTake(url: URL, script: CalibrationScript) {
+    /// Analyzes a finished take off the main actor, then adds it to the library.
+    func registerRecordedTake(url: URL, script: CalibrationScript) async {
+        let analysis = await Task.detached(priority: .userInitiated) {
+            Result { try Self.analyzeWAV(at: url) }
+        }.value
+        addRecordedTake(url: url, script: script, analysis: analysis)
+    }
+
+    /// Used only while the app is quitting, when there is no later turn of the run loop.
+    func registerRecordedTakeNow(url: URL, script: CalibrationScript) {
+        addRecordedTake(url: url, script: script, analysis: Result { try Self.analyzeWAV(at: url) })
+    }
+
+    private func addRecordedTake(url: URL, script: CalibrationScript, analysis result: Result<AudioAnalysis, Error>) {
         errorBanner = nil
         do {
-            let analysis = try Self.analyzeWAV(at: url)
+            let analysis = try result.get()
             let count = references.filter { $0.source == .recorded }.count + 1
             let ref = VoiceReference(
                 id: UUID(),
@@ -170,48 +304,54 @@ final class WorkspaceStore: ObservableObject {
                 statusBanner = nil
                 return
             }
-            statusBanner = "Saved studio take (\(String(format: "%.1f", analysis.duration))s, peak \(String(format: "%.1f", analysis.peakDb)) dBFS)."
+            statusBanner = "Saved take (\(String(format: "%.1f", analysis.duration)) s, peak \(String(format: "%.1f", analysis.peakDb)) dBFS)."
         } catch {
-            errorBanner = "Could not inspect recording: \(error.localizedDescription)"
+            errorBanner = "The take was recorded but could not be read. \(error.localizedDescription)"
+            bannerAction = .showInFinder(url)
         }
     }
 
+    static let importableExtensions: Set<String> = ["wav", "mp3", "m4a", "aif", "aiff", "flac"]
+
     func presentImportWAVPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Import WAV or MP3 Reference for Voice Cloning"
-        panel.message = "Select one or more clean WAV or MP3 recordings of your voice (12–25 seconds is ideal; longer files are auto-windowed and can be trimmed in VoiceShadows)."
+        panel.title = "Import Voice Audio"
+        panel.message = "Choose clean recordings of one speaker. 12–25 seconds is ideal. Longer files get a suggested segment you can adjust."
+        panel.prompt = "Import"
         panel.allowedContentTypes = [.wav, .mp3, .aiff, .mpeg4Audio, .audio]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         if panel.runModal() == .OK {
-            for url in panel.urls {
-                importAudioFile(from: url)
-            }
+            importAudioFiles(panel.urls)
         }
     }
 
-    func importAudioFile(from sourceURL: URL) {
-        errorBanner = nil
-        let didAccess = sourceURL.startAccessingSecurityScopedResource()
-        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+    /// Imports files one after another without blocking the window.
+    func importAudioFiles(_ urls: [URL]) {
+        Task {
+            for url in urls { await importAudioFile(from: url) }
+        }
+    }
 
+    /// Copies or converts, analyzes and adds one file. All file work runs off the main actor.
+    /// A failure removes the partial copy so nothing unlisted stays in VoiceData.
+    @discardableResult
+    func importAudioFile(from sourceURL: URL) async -> VoiceReference? {
+        errorBanner = nil
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         let ext = sourceURL.pathExtension.lowercased()
         let formatLabel = ext.isEmpty ? "AUDIO" : ext.uppercased()
         let destFilename = "import-\(UUID().uuidString.prefix(8).lowercased()).wav"
         let destURL = referencesDir.appendingPathComponent(destFilename)
+        importsInProgress += 1
+        statusBanner = "Importing “\(baseName)”…"
+        defer { importsInProgress -= 1 }
 
+        let prepared = await Task.detached(priority: .userInitiated) {
+            Result { try Self.prepareImport(from: sourceURL, to: destURL) }
+        }.value
         do {
-            if ext == "wav" {
-                try FileManager.default.copyItem(at: sourceURL, to: destURL)
-            } else {
-                try Self.convertToWAV(inputURL: sourceURL, outputURL: destURL)
-            }
-
-            let analysis = try Self.analyzeWAV(at: destURL)
-            let (defaultStart, defaultEnd) = analysis.duration > 45.0
-                ? Self.findBestWindow(at: destURL, targetSeconds: 18.0)
-                : (0.0, 0.0)
+            let (analysis, defaultStart, defaultEnd) = try prepared.get()
             let ref = VoiceReference(
                 id: UUID(),
                 name: baseName,
@@ -234,11 +374,33 @@ final class WorkspaceStore: ObservableObject {
             selectedReferenceId = ref.id
             saveLibrary()
             let windowNote = defaultEnd > 0
-                ? " Suggested segment \(String(format: "%.1f", defaultStart))s–\(String(format: "%.1f", defaultEnd))s."
+                ? " Suggested segment \(String(format: "%.1f", defaultStart))–\(String(format: "%.1f", defaultEnd)) s."
                 : ""
-            statusBanner = "Imported \(formatLabel) \"\(baseName)\" (\(String(format: "%.1f", analysis.duration))s).\(windowNote) Use Transcribe on Mac or type the selected words."
+            statusBanner = "Imported “\(baseName)” (\(String(format: "%.1f", analysis.duration)) s).\(windowNote) Next, transcribe or type the words in the selection."
+            return ref
         } catch {
-            errorBanner = "Failed to import \(sourceURL.lastPathComponent): \(error.localizedDescription)"
+            statusBanner = nil
+            errorBanner = "Couldn’t import “\(sourceURL.lastPathComponent)”. It may be damaged or in an unsupported format. Try exporting it again as WAV. (\(error.localizedDescription))"
+            return nil
+        }
+    }
+
+    nonisolated static func prepareImport(from sourceURL: URL, to destURL: URL) throws
+        -> (analysis: AudioAnalysis, start: Double, end: Double) {
+        let didAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+        do {
+            if sourceURL.pathExtension.lowercased() == "wav" {
+                try FileManager.default.copyItem(at: sourceURL, to: destURL)
+            } else {
+                try convertToWAV(inputURL: sourceURL, outputURL: destURL)
+            }
+            let analysis = try analyzeWAV(at: destURL)
+            let window = analysis.duration > 45.0 ? findBestWindow(at: destURL, targetSeconds: 18.0) : (0.0, 0.0)
+            return (analysis, window.0, window.1)
+        } catch {
+            try? FileManager.default.removeItem(at: destURL)
+            throw error
         }
     }
 
@@ -251,6 +413,7 @@ final class WorkspaceStore: ObservableObject {
         errorBanner = nil
         statusBanner = "Transcribing active audio segment on-device…"
 
+        let needsSlice = trimStart > 0 || trimEnd > 0 || ref.channels > 1
         Task {
             var tempSliceURL: URL?
             defer {
@@ -258,10 +421,13 @@ final class WorkspaceStore: ObservableObject {
             }
             do {
                 let transcribeURL: URL
-                if trimStart > 0 || trimEnd > 0 || ref.channels > 1 {
+                if needsSlice {
                     let slice = FileManager.default.temporaryDirectory.appendingPathComponent("vs-transcribe-\(UUID().uuidString).wav")
                     tempSliceURL = slice
-                    try Self.extractTrimmedWAV(inputURL: sourceURL, outputURL: slice, trimStart: trimStart, trimEnd: trimEnd)
+                    // Slicing a long recording can take a while. Keep it off the main actor.
+                    try await Task.detached(priority: .userInitiated) {
+                        try Self.extractTrimmedWAV(inputURL: sourceURL, outputURL: slice, trimStart: trimStart, trimEnd: trimEnd)
+                    }.value
                     transcribeURL = slice
                 } else {
                     transcribeURL = sourceURL
@@ -286,7 +452,9 @@ final class WorkspaceStore: ObservableObject {
             } catch {
                 await MainActor.run {
                     self.isTranscribing = false
+                    self.statusBanner = nil
                     self.errorBanner = error.localizedDescription
+                    if (error as NSError).code == 1 { self.bannerAction = .openPrivacy(.speechRecognition) }
                 }
             }
         }
@@ -329,16 +497,28 @@ final class WorkspaceStore: ObservableObject {
 
     func exportClip(_ clip: GeneratedClip) {
         let panel = NSSavePanel()
-        panel.title = "Export 48 kHz 24-bit Cloned WAV"
+        panel.title = "Export Clip"
+        panel.message = "Saves a 48 kHz, 24-bit mono WAV."
+        panel.prompt = "Export"
         panel.allowedContentTypes = [.wav]
         panel.nameFieldStringValue = "VoiceShadows-\(clip.referenceName.replacingOccurrences(of: " ", with: "_")).wav"
         if panel.runModal() == .OK, let dest = panel.url {
-            do {
-                try Self.exportWAV(from: audioURL(for: clip), to: dest)
-                statusBanner = "Exported WAV to \(dest.lastPathComponent)."
-            } catch {
-                errorBanner = "Export failed: \(error.localizedDescription)"
-            }
+            Task { await export(clip, to: dest) }
+        }
+    }
+
+    /// Copies the clip off the main actor so a long take cannot stall the window.
+    func export(_ clip: GeneratedClip, to dest: URL) async {
+        let source = audioURL(for: clip)
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try Self.exportWAV(from: source, to: dest) }
+        }.value
+        switch result {
+        case .success:
+            statusBanner = "Exported “\(dest.lastPathComponent)”."
+            bannerAction = .showInFinder(dest)
+        case .failure(let error):
+            errorBanner = "Couldn’t export the clip. Check that the destination has free space and that you can write to it. (\(error.localizedDescription))"
         }
     }
 
@@ -376,14 +556,18 @@ final class WorkspaceStore: ObservableObject {
         }
         guard engineReady else {
             errorBanner = engineStatusMessage
+            bannerAction = .openEngineSetup
             return
         }
 
         errorBanner = nil
         statusBanner = nil
+        lastGenerationFailure = nil
+        lastRequest = (scriptText, settings)
         isGenerating = true
-        generationProgress = 0.04
-        generationMessage = "Starting local MLX voice engine…"
+        generationStartedAt = Date()
+        generationProgress = 0.02
+        generationMessage = "Starting the voice engine…"
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("voiceshadows-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -398,7 +582,8 @@ final class WorkspaceStore: ObservableObject {
         } catch {
             try? FileManager.default.removeItem(at: tempDir)
             isGenerating = false
-            errorBanner = "Failed to prepare script files: \(error.localizedDescription)"
+            generationStartedAt = nil
+            errorBanner = "Couldn’t prepare the script for the engine. Check free disk space and try again. (\(error.localizedDescription))"
             return
         }
 
@@ -484,11 +669,13 @@ final class WorkspaceStore: ObservableObject {
                 try? FileManager.default.removeItem(at: tempDir)
 
                 let exitCode = process.terminationStatus
+                let produced = exitCode == 0 && FileManager.default.fileExists(atPath: outputURL.path)
+                let dur = produced ? ((try? Self.analyzeWAV(at: outputURL).duration) ?? 0) : 0
                 await MainActor.run {
                     self.activeProcess = nil
                     self.isGenerating = false
-                    if exitCode == 0, FileManager.default.fileExists(atPath: outputURL.path) {
-                        let dur = (try? Self.analyzeWAV(at: outputURL).duration) ?? 0
+                    self.generationStartedAt = nil
+                    if produced {
                         let clip = GeneratedClip(
                             id: UUID(),
                             referenceId: refSnapshot.id,
@@ -504,11 +691,15 @@ final class WorkspaceStore: ObservableObject {
                         self.saveLibrary()
                         self.generationProgress = 1.0
                         self.generationMessage = "Done"
-                        self.statusBanner = "Cloned voice generated (\(String(format: "%.1f", dur))s · 48 kHz 24-bit WAV)."
+                        self.statusBanner = "Generated a \(String(format: "%.1f", dur)) s take. It’s at the top of Clips."
+                        self.bannerAction = .showInFinder(outputURL)
                     } else if exitCode == 130 || exitCode == 15 {
-                        self.statusBanner = "Generation cancelled."
+                        self.statusBanner = "Generation cancelled. Nothing was saved."
                     } else {
-                        self.errorBanner = lastError ?? (errText.isEmpty ? "Voice generation failed (exit code \(exitCode))." : String(errText.suffix(400)))
+                        let failure = Self.generationFailure(engineMessage: lastError, diagnostics: errText, exitCode: exitCode)
+                        self.lastGenerationFailure = failure.message
+                        self.errorBanner = failure.message
+                        self.bannerAction = failure.action
                     }
                 }
             } catch {
@@ -516,7 +707,11 @@ final class WorkspaceStore: ObservableObject {
                 await MainActor.run {
                     self.activeProcess = nil
                     self.isGenerating = false
-                    self.errorBanner = "Could not launch voice engine: \(error.localizedDescription)"
+                    self.generationStartedAt = nil
+                    let message = "The voice engine couldn’t start. Its Python environment may have moved or been removed. Run setup again for this engine folder. (\(error.localizedDescription))"
+                    self.lastGenerationFailure = message
+                    self.errorBanner = message
+                    self.bannerAction = .openEngineSetup
                 }
             }
         }
@@ -538,7 +733,54 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func cancelGeneration() {
+        generationMessage = "Cancelling…"
         activeProcess?.terminate()
+    }
+
+    func retryLastGeneration() {
+        guard let lastRequest else { return }
+        generateSpeech(scriptText: lastRequest.script, settings: lastRequest.settings)
+    }
+
+    /// Plain-language failure with the next step. The engine's own message is already written
+    /// for people; raw diagnostics are trimmed to their last line.
+    nonisolated static func generationFailure(engineMessage: String?, diagnostics: String, exitCode: Int32)
+        -> (message: String, action: BannerAction) {
+        if let engineMessage, !engineMessage.isEmpty {
+            let setup = ["setup.sh", "Set up the local voice engine", "Qwen3-TTS Base checkpoint", "tokenizer", "reference encoder"]
+            let needsSetup = setup.contains { engineMessage.localizedCaseInsensitiveContains($0) }
+            return ("Generation failed: \(engineMessage)", needsSetup ? .openEngineSetup : .retryGeneration)
+        }
+        let lastLine = diagnostics.split(whereSeparator: \.isNewline).last.map(String.init)?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        if lastLine.localizedCaseInsensitiveContains("ModuleNotFoundError") || lastLine.localizedCaseInsensitiveContains("No module named") {
+            return ("The voice engine is missing Python packages. Run setup again for this engine folder.", .openEngineSetup)
+        }
+        let detail = lastLine.isEmpty ? "exit code \(exitCode)" : String(lastLine.suffix(240))
+        return ("Generation stopped unexpectedly (\(detail)). Try again. If it keeps happening, run setup again.", .retryGeneration)
+    }
+
+    /// Removes private temporary files left by a crash or force quit: script and transcript
+    /// copies, preview and transcription slices in the temporary folder, and an engine work
+    /// folder in outputs. Only items older than `age` are removed so another running copy
+    /// of the app keeps its files.
+    nonisolated static func removeStaleTemporaryFiles(temporary: URL, outputs: URL, olderThan age: TimeInterval = 600,
+                                                      now: Date = Date()) -> Int {
+        let fm = FileManager.default
+        var removed = 0
+        let rules: [(URL, [String])] = [
+            (temporary, ["voiceshadows-", "vs-transcribe-", "vs-preview-"]),
+            (outputs, [".voiceshadows-"]),
+        ]
+        for (folder, prefixes) in rules {
+            guard let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
+            for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
+                let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
+                guard now.timeIntervalSince(modified) > age else { continue }
+                if (try? fm.removeItem(at: item)) != nil { removed += 1 }
+            }
+        }
+        return removed
     }
 
     // MARK: - Persistence
@@ -572,9 +814,12 @@ final class WorkspaceStore: ObservableObject {
         var unavailableClipIDs: Set<UUID>
     }
 
-    private nonisolated func readLibrary() throws -> OpenedLibrary {
+    private nonisolated static func readLibrary(dataRoot: URL, engineScript: URL, requireEngineSource: Bool) throws -> OpenedLibrary {
         let fm = FileManager.default
-        if requireEngineSource && !fm.fileExists(atPath: engineScriptURL.path) { throw LibraryError.missingProject }
+        let libraryFileURL = dataRoot.appendingPathComponent("library.json")
+        let referencesDir = dataRoot.appendingPathComponent("references", isDirectory: true)
+        let outputsDir = dataRoot.appendingPathComponent("outputs", isDirectory: true)
+        if requireEngineSource && !fm.fileExists(atPath: engineScript.path) { throw LibraryError.missingProject }
         var snapshot: LibrarySnapshot
         do {
             let data = try Data(contentsOf: libraryFileURL)
