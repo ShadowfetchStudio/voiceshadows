@@ -42,7 +42,7 @@ struct SpeechView: View {
                                 Button("Save Script…", systemImage: "square.and.arrow.down") {
                                     session.saveScript()
                                 }
-                                .labelStyle(.iconOnly).disabled(!session.canSaveScript)
+                                .disabled(!session.canSaveScript)
                                 .help("Save the script as text (⌘S)")
                                 Button("Use Sample") {
                                     if session.script.isEmpty { insertSample() }
@@ -64,7 +64,7 @@ struct SpeechView: View {
                             HStack {
                                 Text("\(words) \(words == 1 ? "word" : "words")   ·   \(session.script.unicodeScalars.count) / 50,000 characters")
                                 Spacer()
-                                Text("≈ \(Int((Double(words) * 0.4 / session.settings.speed).rounded())) s")
+                                Text(Self.durationEstimate(words: words, speed: session.settings.speed))
                                     .help("Estimated at 150 words per minute before speed adjustment")
                             }.foregroundStyle(.secondary).font(.callout).monospacedDigit()
                         }.panel()
@@ -137,6 +137,14 @@ struct SpeechView: View {
         } message: {
             Text("The sample will replace your draft. Save any text you want to keep first with ⌘S.")
         }
+    }
+
+    static func durationEstimate(words: Int, speed: Double) -> String {
+        guard words > 0, (0.85...1.15).contains(speed) else { return "—" }
+        let seconds = max(1, Int((Double(words) * 0.4 / speed).rounded()))
+        if seconds < 60 { return "≈ \(seconds) s" }
+        if seconds.isMultiple(of: 60) { return "≈ \(seconds / 60) min" }
+        return "≈ \(seconds / 60) min \(seconds % 60) s"
     }
 
     private func insertSample() {

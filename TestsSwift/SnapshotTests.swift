@@ -70,6 +70,7 @@ import Testing
     // Cache the real content region separately for documentation. AppKit's sidebar
     // selection masks become solid black in offscreen caches. Never capture a desktop.
     if size == CGSize(width: 1160, height: 760), url.lastPathComponent.hasPrefix("Clips-") ||
+        url.lastPathComponent.hasPrefix("Create-Speech-") ||
         url.lastPathComponent.hasPrefix("Voice-Editor-") || url.lastPathComponent.hasPrefix("Record-") {
         let detail = CGRect(x: 241, y: 0, width: 919, height: 760)
         let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: detail))
@@ -152,6 +153,9 @@ private func writeTone(_ url: URL, seconds: Double) throws {
         let mode = dark ? "dark" : "light"
         for tab in StudioTab.allCases {
             session.tab = tab
+            store.isGenerating = tab == .clone
+            store.generationMessage = "Synthesizing part 2 of 4…"
+            store.generationProgress = 0.25
             session.showClipInspector = tab == .clips
             let view = ContentView().defaultAppStorage(defaults)
                 .environmentObject(store).environmentObject(recorder).environmentObject(player).environmentObject(session)

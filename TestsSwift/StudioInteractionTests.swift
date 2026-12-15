@@ -108,3 +108,12 @@ import Testing
     #expect(GenerationBar.caption(progress: 0, started: start, now: start.addingTimeInterval(-10)) == "0:00 elapsed")
     #expect(GenerationBar.caption(progress: 0, started: start, now: start.addingTimeInterval(100), waiting: true).contains("Wait or cancel"))
 }
+
+@MainActor @Test func durationEstimateHandlesShortAndLongScripts() {
+    #expect(SpeechView.durationEstimate(words: 0, speed: 1) == "—")
+    #expect(SpeechView.durationEstimate(words: 1, speed: 1) == "≈ 1 s")
+    #expect(SpeechView.durationEstimate(words: 150, speed: 1) == "≈ 1 min")
+    #expect(SpeechView.durationEstimate(words: 315, speed: 1) == "≈ 2 min 6 s")
+    #expect(SpeechView.durationEstimate(words: 150, speed: 1.1) == "≈ 55 s")
+    #expect(SpeechView.durationEstimate(words: 1, speed: .nan) == "—")
+}

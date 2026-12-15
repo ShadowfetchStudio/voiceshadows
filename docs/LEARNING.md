@@ -226,3 +226,7 @@ The previous bridge accepted a silent file with positive duration and displayed 
 ### 1.7 · Keep the next script safe
 
 A successful render can arrive while the next line is being written. Only reveal the clip when its script still matches the active Create Speech editor. Keep a successful explicit export in session memory and ignore known sample and library text in the normal quit check. Never mark a failed export saved. Four focused Swift checks passed, including failed writes, new edits and the 90-second progress gap. Keep Generating is the safe default on quit.
+
+### 1.7 · Precision pass and repeat tests
+
+The compact synthetic preview showed room for a text label next to Use Sample. Make Save Script discoverable and show long durations in minutes. A one-word draft previously rounded to zero. Test empty, one word, minute boundary, mixed minutes, changed speed and invalid speed. Six compact checks passed, including the long-title case. All 12 focused tests passed three more times. The full suite passed 91 Swift cases and 19 Python checks plus local model synthesis. Run the optional endurance fixture separately with swift test -c release. A separate swift build -c release --build-tests attempt failed to import the executable as a testable module on this toolchain.
