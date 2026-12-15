@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Warm engine worker protocol checks. No model, weights or GPU needed.
+
+The worker runs the real `engine.py --serve` loop with a synthetic render function, so the
+request framing, ids, cancellation and lifeline are the ones the app uses.
+"""
+
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "runtime"))
+import engine  # noqa: E402
+
+# A render that behaves like synthesize: progress, then an output file, an error or a long,
+# interruptible stall depending on the script text.
+WORKER_HARNESS = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+import engine
+def render(args, models):
+    text = args.script_file.read_text()
+    engine.emit("progress", completed=0, total=1, message="rendering " + text)
+    if text == "fail":
+        raise ValueError("Synthetic failure")
+    if text == "stall":
+        for _ in range(3000):
+            time.sleep(0.01)
+    if text == "stuck":
+        time.sleep(30)
+    args.output.write_bytes(b"audio")
+    engine.emit("progress", completed=1, total=1, message="Voice clone ready.")
+engine.synthesize = render
+sys.exit(engine.main())
+"""
+
+
+class WorkerProcess:
+    def __init__(self, folder: Path, *extra: str):
+        self.folder = folder
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", WORKER_HARNESS, str(ROOT / "runtime"), "--serve", "--runtime-dir", str(folder), *extra],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.buffer = b""
+        ready = self.next_event(5)
+        assert ready["type"] == "ready" and ready["protocol"] == engine.SERVE_PROTOCOL_VERSION, ready
+        self.pid = ready["pid"]
+
+    def send(self, message: dict) -> None:
+        self.process.stdin.write((json.dumps(message) + "\n").encode())
+        self.process.stdin.flush()
+
+    def render(self, ident: int, text: str) -> None:
+        script = self.folder / f"script-{ident}.txt"
+        script.write_text(text)
+        self.send({"type": "render", "id": ident, "reference": str(self.folder / "ref.wav"),
+                   "transcriptFile": str(script), "scriptFile": str(script),
+                   "output": str(self.folder / f"out-{ident}.wav"), "cleanAudio": True,
+                   "mp3Optimize": False, "temperature": 0.55, "seed": 7})
+
+    def next_event(self, timeout: float) -> dict:
+        deadline = time.monotonic() + timeout
+        descriptor = self.process.stdout.fileno()
+        while b"\n" not in self.buffer:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, f"No event within {timeout} s"
+            readable, _, _ = select.select([descriptor], [], [], remaining)
+            if readable:
+                data = os.read(descriptor, 65536)
+                assert data, f"Worker exited: {self.process.wait()} {self.process.stderr.read().decode()[-400:]}"
+                self.buffer += data
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        return json.loads(line)
+
+    def until_done(self, ident: int, timeout: float = 5) -> tuple[list[dict], dict]:
+        events = []
+        while True:
+            event = self.next_event(timeout)
+            if event["type"] == "done" and event["id"] == ident:
+                return events, event
+            events.append(event)
+
+    def close(self) -> int:
+        self.process.stdin.close()
+        try:
+            return self.process.wait(timeout=5)
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+            self.process.stdout.close()
+            self.process.stderr.close()
+
+
+def test_worker_serves_requests_in_order_with_ids():
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        worker = WorkerProcess(Path(tmp))
+        try:
+            worker.render(1, "first")
+            worker.render(2, "second")
+            events, done = worker.until_done(1)
+            assert done["status"] == "ok", done
+            assert events and all(event["id"] == 1 for event in events), events
+            assert events[0]["message"] == "rendering first"
+            events, done = worker.until_done(2)
+            assert done["status"] == "ok" and events[0]["message"] == "rendering second", (events, done)
+            assert (Path(tmp) / "out-2.wav").read_bytes() == b"audio"
+        finally:
+            assert worker.close() == 130
+    print("[PASS] Warm worker answers two queued renders in order with their ids")
+
+
+def test_worker_reports_errors_and_keeps_serving():
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        worker = WorkerProcess(Path(tmp))
+        try:
+            worker.render(1, "fail")
+            events, done = worker.until_done(1)
+            assert done["status"] == "error", done
+            assert {"type": "error", "id": 1, "message": "Synthetic failure"} in events, events
+            # A malformed request and a request without paths must not stop the worker.
+            worker.process.stdin.write(b"not json\n")
+            worker.send({"type": "render", "id": 2})
+            events, done = worker.until_done(2)
+            assert done["status"] == "error" and "missing" in events[-1]["message"], (events, done)
+            worker.send({"type": "render", "id": 3, "reference": "r", "transcriptFile": "t", "scriptFile": "s",
+                         "output": "o", "speed": "fast"})
+            events, done = worker.until_done(3)
+            assert done["status"] == "error" and "speed" in events[-1]["message"], (events, done)
+            worker.render(4, "after")
+            _, done = worker.until_done(4)
+            assert done["status"] == "ok", done
+        finally:
+            worker.close()
+    print("[PASS] Warm worker reports render and request errors, then keeps serving")
+
+
+def test_worker_cancels_in_process_and_stays_warm():
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        worker = WorkerProcess(Path(tmp))
+        try:
+            worker.render(1, "stall")
+            assert worker.next_event(5)["message"] == "rendering stall"
+            started = time.monotonic()
+            worker.send({"type": "cancel", "id": 1})
+            _, done = worker.until_done(1)
+            assert done["status"] == "cancelled", done
+            assert time.monotonic() - started < 1, "Cancel took too long"
+            assert not (Path(tmp) / "out-1.wav").exists()
+            # A cancel for a finished request is ignored and cannot interrupt the next one.
+            worker.send({"type": "cancel", "id": 1})
+            worker.render(2, "next")
+            _, done = worker.until_done(2)
+            assert done["status"] == "ok", done
+            assert worker.process.poll() is None and worker.pid == worker.process.pid
+        finally:
+            worker.close()
+    print("[PASS] Cancel stops one render in under a second and the same worker serves the next")
+
+
+def test_worker_cancels_a_queued_request_immediately():
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        worker = WorkerProcess(Path(tmp))
+        try:
+            worker.render(1, "stall")
+            assert worker.next_event(5)["message"] == "rendering stall"
+            worker.render(2, "queued")
+            worker.send({"type": "cancel", "id": 2})
+            done = worker.next_event(1)
+            assert done == {"type": "done", "id": 2, "status": "cancelled"}, done
+            worker.send({"type": "cancel", "id": 1})
+            _, done = worker.until_done(1)
+            assert done["status"] == "cancelled"
+            worker.render(3, "after")
+            events, done = worker.until_done(3)
+            assert done["status"] == "ok" and all(event["id"] == 3 for event in events), events
+            assert not (Path(tmp) / "out-2.wav").exists()
+        finally:
+            worker.close()
+    print("[PASS] Cancelling a queued render answers at once and never runs it")
+
+
+def test_worker_exits_when_lifeline_closes():
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        for text in (None, "stuck"):
+            worker = WorkerProcess(Path(tmp))
+            if text:
+                worker.render(1, text)
+                assert worker.next_event(5)["message"] == "rendering stuck"
+            started = time.monotonic()
+            code = worker.close()
+            elapsed = time.monotonic() - started
+            assert code == 130, code
+            assert elapsed < 2, elapsed
+    print("[PASS] Warm worker exits within 2 s of the app closing its lifeline, idle or rendering")
+
+
+def test_request_arguments_match_command_line_defaults():
+    folder = Path("/tmp")
+    args = engine.request_arguments({"reference": "r", "transcriptFile": "t", "scriptFile": "s", "output": "o"}, folder)
+    assert (args.temperature, args.top_p, args.repetition_penalty, args.speed) == (0.65, 0.90, 1.5, 1.0)
+    assert (args.trim_start, args.trim_end, args.clean_audio, args.mp3_optimize, args.seed) == (0, 0, False, None, None)
+    for bad in ({"seed": "1"}, {"seed": True}, {"mp3Optimize": "yes"}, {"trimStart": None}):
+        try:
+            engine.request_arguments({"reference": "r", "transcriptFile": "t", "scriptFile": "s", "output": "o", **bad}, folder)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    print("[PASS] Render requests use the command line's defaults and reject invalid values")
+
+
+def test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds():
+    try:
+        import mlx.core as mx
+    except ImportError:
+        print("[SKIP] Model cache seed check needs MLX")
+        return
+
+    loads = []
+
+    def loader(path):
+        # Like the real model, construction draws from the global generator.
+        for _ in range(5):
+            mx.random.uniform(shape=(2,))
+        loads.append(path)
+        return object()
+
+    with tempfile.TemporaryDirectory(prefix="vs-cache-") as tmp:
+        runtime = Path(tmp)
+        for name in ("a", "b"):
+            (runtime / name).mkdir()
+            (runtime / name / "config.json").write_text("{}")
+        (runtime / "model").symlink_to("a")
+        (runtime / "ready.json").write_text("{}")
+
+        def sample():
+            return mx.random.uniform(shape=(4,)).tolist()
+
+        cold = engine.ModelCache(loader)
+        cold.get(runtime, seed=124)
+        one_shot = sample()
+        assert cold.loads == 1 and cold.draws == 5
+        assert cold.get(runtime, seed=124) is cold.model
+        assert sample() == one_shot, "A warm seeded render must match a freshly loaded one"
+        (runtime / "model").unlink()
+        (runtime / "model").symlink_to("b")
+        cold.get(runtime)
+        assert cold.loads == 2 and loads[-1] == runtime / "model"
+        os.utime(runtime / "ready.json", ns=(1, 1))
+        cold.get(runtime)
+        assert cold.loads == 3
+    print("[PASS] Model cache reloads after setup changes and replays load draws for seeds")
+
+
+if __name__ == "__main__":
+    test_request_arguments_match_command_line_defaults()
+    test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds()
+    test_worker_serves_requests_in_order_with_ids()
+    test_worker_reports_errors_and_keeps_serving()
+    test_worker_cancels_in_process_and_stays_warm()
+    test_worker_cancels_a_queued_request_immediately()
+    test_worker_exits_when_lifeline_closes()
+    print("ALL WORKER TESTS PASSED.")

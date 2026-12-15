@@ -3,10 +3,12 @@
 
 import argparse
 from contextlib import redirect_stdout
+import gc
 import json
 import math
 import os
 from pathlib import Path
+import queue
 import re
 import signal
 import subprocess
@@ -14,8 +16,12 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
+import _thread
 
 PROTOCOL = sys.stdout
+PROTOCOL_LOCK = threading.Lock()
+SERVE_PROTOCOL_VERSION = 1
 CHUNK_CHARACTERS = 300
 MAX_SCRIPT_CHARACTERS = 50_000
 MODEL_SAMPLE_RATE = 24_000
@@ -26,8 +32,18 @@ ABBREVIATION = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|etc|e\.g|i\.e)\.$", re.
 INITIALS = re.compile(r"\b(?:[A-Za-z]\.){1,}$")
 
 
+# The request a warm worker is rendering. Its events carry this id.
+REQUEST_ID = None
+
+
 def emit(kind: str, **fields) -> None:
-    print(json.dumps({"type": kind, **fields}, ensure_ascii=False), file=PROTOCOL, flush=True)
+    if REQUEST_ID is not None and "id" not in fields:
+        fields["id"] = REQUEST_ID
+    # One write per line, so a cancel delivered between calls cannot split an event.
+    line = json.dumps({"type": kind, **fields}, ensure_ascii=False) + "\n"
+    with PROTOCOL_LOCK:
+        PROTOCOL.write(line)
+        PROTOCOL.flush()
 
 
 def sentence_pieces(paragraph: str) -> list[str]:
@@ -544,7 +560,83 @@ def render_chunk(results, index, speed):
     return master_output_chunk(samples, EXPORT_SAMPLE_RATE)
 
 
-def synthesize(args) -> None:
+def release_memory() -> None:
+    """Return MLX's cached buffers to the system between renders. Weights stay loaded."""
+    gc.collect()
+    try:
+        import mlx.core as mx
+    except ImportError:
+        return
+    clear = getattr(mx, "clear_cache", None) or getattr(getattr(mx, "metal", None), "clear_cache", None)
+    if clear:
+        clear()
+
+
+class ModelCache:
+    """Holds the loaded model for the life of the process.
+
+    A one-shot run uses it once. A warm worker reuses it until setup links another checkpoint.
+    Loading the model draws 700+ values from MLX's global random generator, and seeded takes
+    from earlier versions were drawn after that. A warm render replays the same number of draws
+    after seeding, so a seed yields the same take whether or not the model was already loaded.
+    """
+
+    def __init__(self, loader=None):
+        self.loader = loader or load_voice_model
+        self.model = None
+        self.identity = None
+        self.draws = 0
+        self.loads = 0
+
+    @staticmethod
+    def identify(runtime_dir: Path):
+        model = (runtime_dir / "model").resolve()
+        marker = (runtime_dir / "ready.json").stat()
+        config = (model / "config.json").stat()
+        return str(model), marker.st_mtime_ns, marker.st_size, config.st_mtime_ns, config.st_size
+
+    def get(self, runtime_dir: Path, seed=None, announce=None):
+        import mlx.core as mx
+
+        identity = self.identify(runtime_dir)
+        if self.model is not None and identity == self.identity:
+            if seed is not None:
+                mx.random.seed(seed)
+                for _ in range(self.draws):
+                    mx.random.uniform(shape=(1,))
+            return self.model
+
+        # Free the previous checkpoint before loading another one.
+        self.model = None
+        self.identity = None
+        release_memory()
+        if announce:
+            announce()
+        if seed is not None:
+            mx.random.seed(seed)
+        start = mx.random.state[0]
+        model = self.loader(runtime_dir / "model")
+        self.draws = count_random_draws(start, mx.random.state[0])
+        self.model, self.identity = model, identity
+        self.loads += 1
+        return model
+
+
+def count_random_draws(start, end, limit: int = 1_000_000) -> int:
+    import mlx.core as mx
+
+    key, target = start, end.tolist()
+    for count in range(limit):
+        if key.tolist() == target:
+            return count
+        key = mx.random.split(key)[0]
+    print("VoiceShadows: model loading used an unknown random sequence; seeds may differ after a reload.",
+          file=sys.stderr)
+    return 0
+
+
+def synthesize(args, models: ModelCache | None = None) -> None:
+    models = models or ModelCache()
     runtime_dir = args.runtime_dir.resolve()
     model_path = runtime_dir / "model"
     if not (runtime_dir / "ready.json").is_file() or not (model_path / "config.json").is_file():
@@ -579,13 +671,17 @@ def synthesize(args) -> None:
 
         import numpy as np
         import soundfile as sf
-        emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
+
+        def announce_loading():
+            emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
+
+        loading = models.model is None
+        if loading:
+            announce_loading()  # before the slow MLX import
         import mlx.core as mx
 
-        if args.seed is not None:
-            mx.random.seed(args.seed)
+        model = models.get(runtime_dir, seed=args.seed, announce=None if loading else announce_loading)
         reference = mx.array(source)
-        model = load_voice_model(model_path)
 
         gen_kwargs = {
             "ref_audio": reference,
@@ -627,7 +723,21 @@ def handle_cancel(_signal, _frame):
     raise KeyboardInterrupt
 
 
+class EngineShutdown(BaseException):
+    """SIGTERM or a closed lifeline in a warm worker. Unlike a cancel, it ends the process."""
+
+
+def handle_shutdown(_signal, _frame):
+    raise EngineShutdown
+
+
 PARENT_EXIT_GRACE_SECONDS = 15.0
+
+
+def stop_after_parent_exit() -> None:
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(PARENT_EXIT_GRACE_SECONDS)
+    os._exit(130)
 
 
 def watch_parent_pipe(stream=None) -> threading.Thread:
@@ -656,18 +766,189 @@ def watch_parent_pipe(stream=None) -> threading.Thread:
                 pass
         except (OSError, ValueError):
             pass
-        os.kill(os.getpid(), signal.SIGTERM)
-        time.sleep(PARENT_EXIT_GRACE_SECONDS)
-        os._exit(130)
+        stop_after_parent_exit()
 
     watcher = threading.Thread(target=wait, name="voiceshadows-parent-pipe", daemon=True)
     watcher.start()
     return watcher
 
 
+def request_arguments(message: dict, runtime_dir: Path) -> SimpleNamespace:
+    """Map a render request to the options the command line accepts, with the same defaults."""
+
+    def path(key: str) -> Path:
+        value = message.get(key)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"The render request is missing {key}.")
+        return Path(value)
+
+    def number(key: str, default):
+        value = message.get(key, default)
+        if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"The render request has an invalid {key}.")
+        return float(value)
+
+    optimize = message.get("mp3Optimize")
+    seed = message.get("seed")
+    if optimize is not None and not isinstance(optimize, bool):
+        raise ValueError("The render request has an invalid mp3Optimize.")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+        raise ValueError("The render request has an invalid seed.")
+    return SimpleNamespace(
+        runtime_dir=runtime_dir,
+        reference=path("reference"),
+        transcript_file=path("transcriptFile"),
+        script_file=path("scriptFile"),
+        output=path("output"),
+        trim_start=number("trimStart", 0.0),
+        trim_end=number("trimEnd", 0.0),
+        clean_audio=message.get("cleanAudio") is True,
+        mp3_optimize=optimize,
+        temperature=number("temperature", 0.65),
+        top_p=number("topP", 0.90),
+        repetition_penalty=number("repetitionPenalty", 1.5),
+        speed=number("speed", 1.0),
+        seed=seed,
+    )
+
+
+class Worker:
+    """Serve render requests one at a time with the model kept in memory.
+
+    The app writes newline-delimited JSON to stdin: {"type": "render", "id": n, ...} with the
+    command-line options in camel case, and {"type": "cancel", "id": n}. Every event for a
+    request carries its id, and each request ends with {"type": "done", "id": n, "status": ...},
+    where status is ok, error or cancelled. A cancel interrupts the render between Python steps,
+    the same way SIGTERM interrupts a one-shot run. The model itself is never modified by a
+    render, so the worker stays usable. If the main thread is stuck in native code the app stops
+    the whole process instead. EOF on stdin is the lifeline: the worker exits.
+    """
+
+    def __init__(self, runtime_dir: Path, models: ModelCache | None = None, render=None):
+        self.runtime_dir = runtime_dir
+        self.models = models or ModelCache()
+        self.render = render or synthesize
+        # SimpleQueue.get is atomic: an interrupt either returns the request or leaves it queued.
+        self.requests = queue.SimpleQueue()
+        self.lock = threading.Lock()
+        self.current = None
+        self.queued = set()
+        self.cancelled = set()
+
+    def receive(self, line: bytes) -> None:
+        """Runs on the reader thread."""
+        try:
+            message = json.loads(line)
+        except ValueError:
+            print("VoiceShadows: ignored a request that is not JSON.", file=sys.stderr)
+            return
+        if not isinstance(message, dict):
+            return
+        kind, ident = message.get("type"), message.get("id")
+        if kind == "render":
+            with self.lock:
+                self.queued.add(ident)
+            self.requests.put(message)
+        elif kind == "cancel":
+            with self.lock:
+                if ident is not None and ident == self.current:
+                    _thread.interrupt_main()
+                elif ident in self.queued:
+                    # Answer at once. The main thread may be busy loading the model.
+                    self.queued.discard(ident)
+                    self.cancelled.add(ident)
+                    emit("done", id=ident, status="cancelled")
+
+    def read(self, descriptor: int) -> None:
+        pending = b""
+        try:
+            while True:
+                data = os.read(descriptor, 65536)
+                if not data:
+                    break
+                pending += data
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    if line.strip():
+                        self.receive(line)
+        except (OSError, ValueError):
+            pass
+        stop_after_parent_exit()
+
+    def preload(self) -> None:
+        try:
+            set_offline_environment(self.runtime_dir)
+            with redirect_stdout(sys.stderr):
+                self.models.get(self.runtime_dir)
+        except KeyboardInterrupt:
+            pass
+        except Exception as error:
+            # The next render loads again and reports the problem to the person.
+            print(f"VoiceShadows: preload failed: {error}", file=sys.stderr)
+
+    def run(self) -> None:
+        while True:
+            try:
+                message = self.requests.get()
+            except KeyboardInterrupt:
+                continue  # a cancel that arrived after its request finished
+            self.handle(message)
+
+    def handle(self, message: dict) -> None:
+        global REQUEST_ID
+        ident = message.get("id")
+        with self.lock:
+            self.queued.discard(ident)
+            if ident in self.cancelled:
+                self.cancelled.discard(ident)
+                return
+            self.current = ident
+        finished = False
+        try:
+            REQUEST_ID = ident
+            try:
+                status = "error"
+                self.render(request_arguments(message, self.runtime_dir), self.models)
+                status = "ok"
+            except KeyboardInterrupt:
+                status = "cancelled"
+            except Exception as error:
+                emit("error", message=str(error) or type(error).__name__)
+            with self.lock:
+                self.current = None
+            REQUEST_ID = None
+            emit("done", id=ident, status=status)
+            finished = True
+            release_memory()
+        except KeyboardInterrupt:
+            with self.lock:
+                self.current = None
+            REQUEST_ID = None
+            if not finished:
+                emit("done", id=ident, status="cancelled")
+
+
+def serve(args) -> int:
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    worker = Worker(args.runtime_dir.resolve())
+    reader = threading.Thread(target=worker.read, args=(sys.stdin.fileno(),), name="voiceshadows-requests", daemon=True)
+    reader.start()
+    emit("ready", protocol=SERVE_PROTOCOL_VERSION, pid=os.getpid())
+    try:
+        if args.preload:
+            worker.preload()
+        worker.run()
+    except EngineShutdown:
+        return 130
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--analyze", type=Path, default=None, help="Analyze an audio file (WAV/MP3) and exit")
+    parser.add_argument("--serve", action="store_true",
+                        help="Keep the model loaded and render requests from stdin. EOF on stdin stops the worker.")
+    parser.add_argument("--preload", action="store_true", help="With --serve, load the model before the first request.")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--transcript-file", type=Path)
     parser.add_argument("--script-file", type=Path)
@@ -685,6 +966,8 @@ def main() -> int:
     parser.add_argument("--parent-pipe", action="store_true",
                         help="Exit when stdin closes. The app passes this so a quit or crash cannot orphan the engine.")
     args = parser.parse_args()
+    if args.serve:
+        return serve(args)
     signal.signal(signal.SIGTERM, handle_cancel)
     if args.parent_pipe:
         watch_parent_pipe()

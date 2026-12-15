@@ -8,5 +8,6 @@ if [[ -n "${SWIFT_SCRATCH_PATH:-}" ]]; then scratch=(--scratch-path "$SWIFT_SCRA
 # AppKit windows and worker deadlines share the main actor with model integration.
 swift test --no-parallel ${scratch[@]+"${scratch[@]}"}
 .runtime/venv/bin/python tests/stress_test.py
+.runtime/venv/bin/python tests/worker_test.py
 swift build -c release ${scratch[@]+"${scratch[@]}"} -Xswiftc -warnings-as-errors
 if [[ "${1:-}" == --model ]]; then .runtime/venv/bin/python tests/model_smoke.py; fi
