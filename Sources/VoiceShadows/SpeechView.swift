@@ -8,6 +8,8 @@ struct SpeechView: View {
     @State private var advanced = false
     @State private var replace = false
 
+    private var enhance: Bool { settings.enhanceMP3(isMP3: store.selectedReference?.isMP3Source == true) }
+
     var issue: String? {
         guard let voice = store.selectedReference else { return "Record or import a voice first." }
         return voice.guidance ?? settings.issue(for: script) ?? (store.engineReady ? nil : store.engineStatusMessage)
@@ -15,77 +17,83 @@ struct SpeechView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack {
-                        Label(store.selectedReference?.name ?? "No voice selected", systemImage: "waveform.circle.fill")
-                            .font(.title2.bold()).lineLimit(1)
-                        Spacer()
-                        Button(store.selectedReference == nil ? "Record" : "Edit Voice") {
-                            tab = store.selectedReference == nil ? .record : .inspect
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
                         HStack {
-                            Text("Script").font(.headline)
+                            Label(store.selectedReference?.name ?? "No voice selected", systemImage: "waveform.circle.fill")
+                                .font(.title2.bold()).lineLimit(1)
                             Spacer()
-                            Button("Use Sample") {
-                                if script.isEmpty { script = CalibrationScript.testComparisonScript }
-                                else { replace = true }
-                            }.buttonStyle(.borderless)
-                        }
-                        TextEditor(text: $script).font(.system(size: 17)).scrollContentBackground(.hidden)
-                            .frame(minHeight: 170).accessibilityLabel("Script to speak")
-                            .overlay(alignment: .topLeading) {
-                                if script.isEmpty {
-                                    Text("Type or paste your narration…").font(.system(size: 17))
-                                        .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
-                                }
+                            Button(store.selectedReference == nil ? "Record" : "Edit Voice") {
+                                tab = store.selectedReference == nil ? .record : .inspect
                             }
-                        Divider()
-                        let words = script.split(whereSeparator: \.isWhitespace).count
-                        HStack {
-                            Text("\(words) words   ·   \(script.unicodeScalars.count) / 50,000 characters")
-                            Spacer()
-                            Text("≈ \(Int((Double(words) * 0.4 / settings.speed).rounded())) sec")
-                                .help("Estimated at 150 words per minute before speed adjustment")
-                        }.foregroundStyle(.secondary).font(.callout).monospacedDigit()
-                    }.panel()
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Label("Delivery", systemImage: "slider.horizontal.3").font(.headline)
-                            Spacer()
-                            Button("Reset") { settings = SynthesisSettings() }.buttonStyle(.borderless)
                         }
-                        Picker("Preset", selection: Binding(get: { settings.preset }, set: { settings.apply($0) })) {
-                            ForEach(SynthesisPreset.allCases) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().pickerStyle(.segmented)
-                        HStack(spacing: 24) {
-                            control("Speed", $settings.speed, 0.85...1.15, "×")
-                            control("Temperature", $settings.temperature, 0.35...0.95)
-                        }
-                        DisclosureGroup("Advanced", isExpanded: $advanced) {
-                            VStack(spacing: 14) {
-                                HStack(spacing: 24) {
-                                    control("Top P", $settings.topP, 0.5...1)
-                                    control("Repetition penalty", $settings.repetitionPenalty, 1...1.3)
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Text("Script").font(.headline)
+                                Spacer()
+                                Button("Use Sample") {
+                                    if script.isEmpty { script = CalibrationScript.testComparisonScript }
+                                    else { replace = true }
+                                }.buttonStyle(.borderless)
+                            }
+                            TextEditor(text: $script).font(.system(size: 17)).scrollContentBackground(.hidden)
+                                .frame(minHeight: advanced ? 124 : 170).accessibilityLabel("Script to speak")
+                                .overlay(alignment: .topLeading) {
+                                    if script.isEmpty {
+                                        Text("Type or paste your narration…").font(.system(size: 17))
+                                            .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
+                                    }
                                 }
-                                HStack {
-                                    Toggle("Studio Clean", isOn: $settings.cleanAudio)
-                                        .disabled(settings.mp3Optimize)
-                                        .help("MP3 enhancement includes cleaning.")
-                                    Toggle("MP3 enhancement", isOn: $settings.mp3Optimize)
-                                        .onChange(of: settings.mp3Optimize) { if settings.mp3Optimize { settings.cleanAudio = true } }
-                                    Spacer()
-                                    Text("Seed")
-                                    TextField("Random", text: $settings.seedText).frame(width: 110).textFieldStyle(.roundedBorder)
-                                    Button("New seed", systemImage: "dice") { settings.seedText = String(UInt32.random(in: 0...UInt32.max)) }
-                                        .labelStyle(.iconOnly)
-                                }
-                            }.padding(.top, 12)
+                            Divider()
+                            let words = script.split(whereSeparator: \.isWhitespace).count
+                            HStack {
+                                Text("\(words) words   ·   \(script.unicodeScalars.count) / 50,000 characters")
+                                Spacer()
+                                Text("≈ \(Int((Double(words) * 0.4 / settings.speed).rounded())) sec")
+                                    .help("Estimated at 150 words per minute before speed adjustment")
+                            }.foregroundStyle(.secondary).font(.callout).monospacedDigit()
+                        }.panel()
+                        VStack(alignment: .leading, spacing: 16) {
+                            HStack {
+                                Label("Delivery", systemImage: "slider.horizontal.3").font(.headline)
+                                Spacer()
+                                Button("Reset") { settings = SynthesisSettings() }.buttonStyle(.borderless)
+                            }
+                            Picker("Preset", selection: Binding(get: { settings.preset }, set: { settings.apply($0) })) {
+                                ForEach(SynthesisPreset.allCases) { Text($0.rawValue).tag($0) }
+                            }.labelsHidden().pickerStyle(.segmented)
+                            HStack(spacing: 24) {
+                                control("Speed", $settings.speed, 0.85...1.15, "×")
+                                control("Temperature", $settings.temperature, 0.35...0.95)
+                            }
+                            DisclosureGroup("Advanced", isExpanded: $advanced) {
+                                VStack(spacing: 14) {
+                                    HStack(spacing: 24) {
+                                        control("Top P", $settings.topP, 0.5...1)
+                                        control("Repetition penalty", $settings.repetitionPenalty, SynthesisSettings.penaltyRange)
+                                            .help("Increase only if sounds repeat. The voice model uses a minimum of 1.50.")
+                                    }
+                                    ViewThatFits(in: .horizontal) {
+                                        HStack(spacing: 12) {
+                                            cleaningControls
+                                            Spacer(minLength: 4)
+                                            seedControls
+                                        }
+                                        VStack(alignment: .leading, spacing: 12) {
+                                            cleaningControls
+                                            seedControls
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }.padding(.top, 12)
+                            }
+                        }.panel()
+                        if advanced {
+                            Color.clear.frame(height: 1).id("advancedEnd")
+                                .onAppear { withAnimation { proxy.scrollTo("advancedEnd", anchor: .bottom) } }
                         }
-                    }.panel()
-                }.padding(26).frame(maxWidth: 1000)
+                    }.padding(26).frame(maxWidth: 1000)
+                }
             }
             if !store.isGenerating {
                 Divider()
@@ -103,6 +111,30 @@ struct SpeechView: View {
             Button("Replace", role: .destructive) { script = CalibrationScript.testComparisonScript }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private var cleaningControls: some View {
+        HStack(spacing: 14) {
+            Toggle("Studio Clean", isOn: Binding(
+                get: { enhance || settings.cleanAudio },
+                set: { settings.cleanAudio = $0 }
+            )).disabled(enhance).help("MP3 enhancement includes cleaning.")
+            Picker("MP3 enhancement", selection: $settings.mp3Optimize) {
+                Text("Auto").tag(Bool?.none)
+                Text("On").tag(Bool?.some(true))
+                Text("Off").tag(Bool?.some(false))
+            }.fixedSize().help("Auto boosts upper frequencies only for imported MP3 files.")
+        }.fixedSize()
+    }
+
+    private var seedControls: some View {
+        HStack {
+            Text("Seed")
+            TextField("Random", text: $settings.seedText).frame(width: 106).textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Seed").help("A blank seed picks a new value and saves it with the clip.")
+            Button("New seed", systemImage: "dice") { settings.seedText = String(UInt32.random(in: 0...UInt32.max)) }
+                .labelStyle(.iconOnly)
+        }.fixedSize()
     }
 
     private func control(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ unit: String = "") -> some View {
@@ -126,8 +158,12 @@ struct ClipsView: View {
     @State private var query = ""
     @State private var longest = false
     @State private var removal: GeneratedClip?
-    @State private var restore = false
-    @State private var reuse: GeneratedClip?
+    private struct Reuse: Identifiable {
+        let clip: GeneratedClip
+        let includeSettings: Bool
+        var id: UUID { clip.id }
+    }
+    @State private var reuse: Reuse?
 
     var body: some View {
         let results = store.generatedClips.filter { $0.matches(query) }
@@ -148,9 +184,15 @@ struct ClipsView: View {
                     else { Button("Clear Search") { query = "" } }
                 }
             } else {
-                List(longest ? results.sorted { $0.duration > $1.duration } : results) { clip in
-                    row(clip)
-                }.listStyle(.inset)
+                // Native List rows merge the individual buttons into one accessibility element.
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(longest ? results.sorted { $0.duration > $1.duration } : results) { clip in
+                            row(clip)
+                            Divider()
+                        }
+                    }.padding(.horizontal, 20).padding(.vertical, 6)
+                }.background(.background)
             }
         }
         .alert(item: $removal) { clip in
@@ -158,19 +200,27 @@ struct ClipsView: View {
                   primaryButton: .destructive(Text("Move to Trash")) { player.stop(); store.deleteClip(clip) },
                   secondaryButton: .cancel())
         }
-        .alert(restore ? "Replace the voice, script and settings?" : "Replace the current script?", isPresented: Binding(get: { reuse != nil }, set: { if !$0 { reuse = nil } })) {
-            Button("Replace", role: .destructive) { if let reuse { load(reuse) } }
-            Button("Cancel", role: .cancel) {}
+        .alert(item: $reuse) { action in
+            let detail = action.includeSettings
+                ? "Use the current trim and transcript for “\(action.clip.referenceName)” with the saved delivery settings. Your draft will be replaced."
+                : "The selected voice and delivery settings will stay the same."
+            return Alert(
+                title: Text(action.includeSettings ? "Restore voice, script and settings?" : "Replace the current script?"),
+                message: Text(detail),
+                primaryButton: .default(Text(action.includeSettings ? "Restore" : "Replace")) { load(action) },
+                secondaryButton: .cancel()
+            )
         }
     }
 
-    private func load(_ clip: GeneratedClip) {
-        if restore, let snapshot = clip.settings {
-            settings = snapshot
-            store.selectedReferenceId = clip.referenceId
-            store.saveLibrary()
+    private func load(_ action: Reuse) {
+        if action.includeSettings {
+            guard let draft = store.restore(action.clip) else { return }
+            settings = draft.settings
+            script = draft.script
+        } else {
+            script = action.clip.scriptText
         }
-        script = clip.scriptText
         tab = .clone
     }
 
@@ -192,17 +242,19 @@ struct ClipsView: View {
                 }
             }
             Spacer()
+            if clip.settings != nil {
+                let available = store.references.contains { $0.id == clip.referenceId }
+                Button("Restore…", systemImage: "arrow.counterclockwise") {
+                    reuse = Reuse(clip: clip, includeSettings: true)
+                }
+                .disabled(!available)
+                .help(available ? "Restore voice, script and delivery settings" : "Original voice unavailable. Reuse the script from Clip actions.")
+            }
             Button("Export…") { store.exportClip(clip) }
             Menu("Clip actions", systemImage: "ellipsis.circle") {
                 Button("Reuse Script") {
-                    restore = false
-                    if script.isEmpty { load(clip) } else { reuse = clip }
-                }
-                if clip.settings != nil {
-                    Button("Reuse Voice, Script and Settings") {
-                        restore = true
-                        reuse = clip
-                    }.disabled(!store.references.contains { $0.id == clip.referenceId })
+                    let action = Reuse(clip: clip, includeSettings: false)
+                    if script.isEmpty { load(action) } else { reuse = action }
                 }
                 Button("Copy Script") {
                     NSPasteboard.general.clearContents()
@@ -211,6 +263,6 @@ struct ClipsView: View {
                 Button("Show in Finder") { reveal(url) }
                 Button("Remove…", role: .destructive) { removal = clip }
             }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
-        }.padding(.vertical, 12)
+        }.padding(.vertical, 12).accessibilityElement(children: .contain)
     }
 }

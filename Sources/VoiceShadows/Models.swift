@@ -137,30 +137,25 @@ enum SynthesisPreset: String, Codable, CaseIterable, Identifiable {
         case .expressive: return 0.82
         }
     }
-
-    var repetitionPenalty: Double {
-        switch self {
-        case .precision: return 1.08
-        case .balanced: return 1.05
-        case .expressive: return 1.03
-        }
-    }
 }
 
 struct SynthesisSettings: Codable, Hashable {
     var preset: SynthesisPreset = .precision
     var temperature: Double = 0.55
     var topP: Double = 0.90
-    var repetitionPenalty: Double = 1.08
+    // MLX Audio 0.6.10 enforces a 1.5 floor for in-context voice cloning.
+    static let penaltyRange = 1.5...1.8
+    var repetitionPenalty: Double = penaltyRange.lowerBound
     var speed: Double = 1.0
     var cleanAudio: Bool = true
-    var mp3Optimize: Bool = true
+    // nil selects by source. Older clips stored explicit true or false.
+    var mp3Optimize: Bool?
     var seedText: String = ""
 
     mutating func apply(_ preset: SynthesisPreset) {
         self.preset = preset
         self.temperature = preset.temperature
-        self.repetitionPenalty = preset.repetitionPenalty
+        self.repetitionPenalty = Self.penaltyRange.lowerBound
     }
 }
 
@@ -211,7 +206,22 @@ extension VoiceReference {
 }
 
 extension SynthesisSettings {
+    func enhanceMP3(isMP3: Bool) -> Bool { mp3Optimize ?? isMP3 }
+
+    func resolved(isMP3: Bool, randomSeed: @autoclosure () -> UInt32 = UInt32.random(in: 0...UInt32.max)) -> Self {
+        var snapshot = self
+        snapshot.seedText = seedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if snapshot.seedText.isEmpty { snapshot.seedText = String(randomSeed()) }
+        snapshot.mp3Optimize = enhanceMP3(isMP3: isMP3)
+        if snapshot.mp3Optimize == true { snapshot.cleanAudio = true }
+        snapshot.repetitionPenalty = max(repetitionPenalty, Self.penaltyRange.lowerBound)
+        return snapshot
+    }
+
     func issue(for script: String) -> String? {
+        guard (0.85...1.15).contains(speed), (0.35...0.95).contains(temperature),
+              (0.5...1).contains(topP), (1...Self.penaltyRange.upperBound).contains(repetitionPenalty)
+        else { return "Delivery settings are out of range. Reset the controls." }
         let text = script.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return "Enter a script to generate speech." }
         if text.unicodeScalars.count > 50000 { return "Shorten the script to 50,000 characters." }

@@ -28,8 +28,7 @@ final class WorkspaceStore: ObservableObject {
 
     private var activeProcess: Process?
 
-    init() {
-        let root = WorkspaceStore.resolveProjectRoot()
+    init(root: URL = WorkspaceStore.resolveProjectRoot()) {
         self.projectRoot = root
         self.dataRoot = root.appendingPathComponent("VoiceData", isDirectory: true)
         self.referencesDir = dataRoot.appendingPathComponent("references", isDirectory: true)
@@ -300,6 +299,22 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    func restore(_ clip: GeneratedClip) -> (script: String, settings: SynthesisSettings)? {
+        guard let voice = references.first(where: { $0.id == clip.referenceId }),
+              FileManager.default.fileExists(atPath: audioURL(for: voice).path),
+              var saved = clip.settings, saved.issue(for: clip.scriptText) == nil else {
+            errorBanner = "This clip’s original voice or settings are unavailable. You can still reuse its script."
+            return nil
+        }
+        // Values below the ICL floor in old clips always generated at 1.5.
+        saved.repetitionPenalty = max(saved.repetitionPenalty, SynthesisSettings.penaltyRange.lowerBound)
+        errorBanner = nil
+        statusBanner = nil
+        selectedReferenceId = voice.id
+        saveLibrary()
+        return (clip.scriptText, saved)
+    }
+
     func generateSpeech(scriptText: String, settings: SynthesisSettings) {
         guard let ref = selectedReference else {
             errorBanner = "Select or record a voice reference first."
@@ -310,6 +325,7 @@ final class WorkspaceStore: ObservableObject {
             errorBanner = issue
             return
         }
+        let settings = settings.resolved(isMP3: ref.isMP3Source)
         let cleanedScript = scriptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedScript.isEmpty else {
             errorBanner = "Enter the script you want your cloned voice to speak."
@@ -361,9 +377,7 @@ final class WorkspaceStore: ObservableObject {
         if settings.cleanAudio {
             args.append("--clean-audio")
         }
-        if settings.mp3Optimize {
-            args.append("--mp3-optimize")
-        }
+        args.append(settings.mp3Optimize == true ? "--mp3-optimize" : "--no-mp3-optimize")
         if let seed = Int(settings.seedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
             args.append(contentsOf: ["--seed", "\(seed)"])
         }

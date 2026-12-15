@@ -56,3 +56,75 @@ import Testing
     #expect(saved.settings?.seedText == "42")
     #expect(saved.settings?.preset == .expressive)
 }
+
+@Test func resolvedSettingsMatchTheRuntimeAndPreserveUserChoices() throws {
+    var settings = SynthesisSettings()
+    #expect(!settings.enhanceMP3(isMP3: false))
+    #expect(settings.enhanceMP3(isMP3: true))
+    let generated = settings.resolved(isMP3: false, randomSeed: 753)
+    #expect(generated.seedText == "753")
+    #expect(settings.seedText.isEmpty)
+    #expect(generated.mp3Optimize == false)
+    settings.mp3Optimize = false
+    settings.seedText = "  987  "
+    settings.cleanAudio = false
+    settings.repetitionPenalty = 1.08
+    let legacy = settings.resolved(isMP3: true, randomSeed: 0)
+    #expect(legacy.seedText == "987")
+    #expect(legacy.mp3Optimize == false)
+    #expect(legacy.repetitionPenalty == 1.5)
+    #expect(!legacy.cleanAudio)
+    settings.mp3Optimize = true
+    settings.repetitionPenalty = 1.65
+    let custom = settings.resolved(isMP3: false, randomSeed: 0)
+    #expect(custom.mp3Optimize == true)
+    #expect(custom.cleanAudio)
+    #expect(custom.repetitionPenalty == 1.65)
+}
+
+@MainActor @Test func restoringClipIsAtomicAcrossRelaunchAndMissingAudio() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(root: root)
+    var source = VoiceReference(id: UUID(), name: "One", audioFilename: "test.wav", transcript: "Words",
+        source: .imported, duration: 18, sampleRate: 48000, channels: 1, peakDb: -5, rmsDb: -17,
+        clipped: false, trimStart: 1, trimEnd: 15, createdAt: Date())
+    let original = source
+    source.id = UUID()
+    source.name = "Two"
+    source.audioFilename = "other.wav"
+    store.references = [source, original]
+    for ref in store.references { try Data([1]).write(to: store.audioURL(for: ref)) }
+    store.selectedReferenceId = source.id
+    var settings = SynthesisSettings()
+    settings.apply(.expressive)
+    settings.speed = 1.15
+    settings.temperature = 0.71
+    settings.topP = 0.77
+    settings.repetitionPenalty = 1.62
+    settings.seedText = "654"
+    settings.cleanAudio = false
+    settings.mp3Optimize = false
+    var clip = GeneratedClip(id: UUID(), referenceId: original.id, referenceName: original.name, scriptText: "Restored words",
+        audioFilename: "out.wav", duration: 5, presetLabel: settings.preset.rawValue, createdAt: Date(), settings: settings)
+    try Data([1]).write(to: store.audioURL(for: clip))
+    store.generatedClips = [clip]
+    store.saveLibrary()
+
+    let reopened = WorkspaceStore(root: root)
+    let saved = try #require(reopened.generatedClips.first)
+    #expect(reopened.selectedReferenceId == source.id)
+    let draft = try #require(reopened.restore(saved))
+    #expect(draft.settings == settings)
+    #expect(draft.script == clip.scriptText)
+    #expect(reopened.selectedReferenceId == original.id)
+    #expect(WorkspaceStore(root: root).selectedReferenceId == original.id)
+    #expect(reopened.selectedReference?.trimStart == 1)
+    reopened.selectedReferenceId = source.id
+    clip.settings = nil
+    #expect(reopened.restore(clip) == nil)
+    #expect(reopened.selectedReferenceId == source.id)
+    try FileManager.default.removeItem(at: reopened.audioURL(for: original))
+    #expect(reopened.restore(saved) == nil)
+    #expect(reopened.selectedReferenceId == source.id)
+}

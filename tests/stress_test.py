@@ -50,6 +50,14 @@ def test_mp3_conditioning_dsp() -> None:
     print(f"[PASS] MP3 conditioning DSP: rms={rms_db:.1f} dB, peak={peak_db:.1f} dB, clean 150ms boundary")
 
 
+def test_mp3_override():
+    assert engine.should_enhance_mp3(Path("voice.MP3"), None)
+    assert not engine.should_enhance_mp3(Path("voice.wav"), None)
+    assert engine.should_enhance_mp3(Path("voice.wav"), True)
+    assert not engine.should_enhance_mp3(Path("voice.mp3"), False)
+    print("[PASS] MP3 enhancement source detection and explicit override")
+
+
 def test_chunking_edge_cases() -> None:
     cases = [
         ("Dr. Smith met Mr. Jones at St. Louis, e.g. in the U.S.A. Next sentence!", 1),
@@ -109,6 +117,7 @@ if __name__ == "__main__":
     test_reference_bounds()
     test_mp3_fixture_and_autowindow()
     test_mp3_conditioning_dsp()
+    test_mp3_override()
     test_chunking_edge_cases()
     test_edge_wavs()
     print("ALL STRESS TESTS PASSED.")

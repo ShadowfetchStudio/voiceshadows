@@ -153,6 +153,11 @@ def apply_high_shelf(samples, sample_rate: int, freq_hz: float = 3500.0, gain_db
     return lfilter(b, a, samples.astype(np.float64)).astype(np.float32)
 
 
+def should_enhance_mp3(reference: Path, override: bool | None) -> bool:
+    # The app knows the original format even when it stores a WAV locally.
+    return reference.suffix.lower() == ".mp3" if override is None else override
+
+
 def condition_reference_audio(samples, sample_rate: int, mp3_optimize: bool = False):
     """Studio-clean reference audio: DC removal, 75 Hz de-rumble, MP3 presence restoration, silence trim, RMS leveling."""
     import numpy as np
@@ -415,7 +420,7 @@ def synthesize(args) -> None:
         if not np.isfinite(source).all() or np.max(np.abs(source)) < 0.002:
             raise ValueError("The reference audio is too quiet to clone. Record or import a clearer sample.")
 
-        mp3_opt = bool(args.mp3_optimize) or args.reference.suffix.lower() == ".mp3"
+        mp3_opt = should_enhance_mp3(args.reference, args.mp3_optimize)
         if args.clean_audio or mp3_opt:
             source = condition_reference_audio(source, source_rate, mp3_optimize=mp3_opt)
 
@@ -495,10 +500,10 @@ def main() -> int:
     parser.add_argument("--trim-start", type=float, default=0.0)
     parser.add_argument("--trim-end", type=float, default=0.0)
     parser.add_argument("--clean-audio", action="store_true")
-    parser.add_argument("--mp3-optimize", action="store_true", help="Apply MP3 consonant presence & silence conditioning")
+    parser.add_argument("--mp3-optimize", action=argparse.BooleanOptionalAction, help="Apply MP3 consonant presence & silence conditioning")
     parser.add_argument("--temperature", type=float, default=0.65)
     parser.add_argument("--top-p", type=float, default=0.90)
-    parser.add_argument("--repetition-penalty", type=float, default=1.05)
+    parser.add_argument("--repetition-penalty", type=float, default=1.5)
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
