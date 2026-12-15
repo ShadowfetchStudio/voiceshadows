@@ -94,13 +94,16 @@ final class WorkspaceStore: ObservableObject {
     private let requireEngineSource: Bool
     private let defaults: UserDefaults
 
+    private var managesTemporaryFiles = false
     private var activeProcess: Process?
+    private var cancellationRequested = false
     private var lastRequest: (script: String, settings: SynthesisSettings)?
 
     convenience init() {
         let locations = StudioLocations.resolve()
         // Only a checkout needs its project folder. The standard layout creates its own folder.
         self.init(locations: locations, requireEngineSource: locations.isCheckout)
+        managesTemporaryFiles = true
     }
 
     convenience init(root: URL, requireEngineSource: Bool = false) {
@@ -113,7 +116,7 @@ final class WorkspaceStore: ObservableObject {
         self.defaults = defaults
     }
 
-    private enum LibraryError: Error { case missingProject }
+    private enum LibraryError: Error { case missingProject, invalidMetadata, invalidStorage }
 
     var engineState: EngineState {
         if isGenerating { return .busy(generationMessage) }
@@ -142,13 +145,20 @@ final class WorkspaceStore: ObservableObject {
             }
             selectedReferenceId = references.first { $0.id == opened.library.selectedReferenceId }?.id ?? references.first?.id
             libraryReady = true
-            let temporary = FileManager.default.temporaryDirectory, outputs = outputsDir
-            Task.detached(priority: .background) {
-                _ = Self.removeStaleTemporaryFiles(temporary: temporary, outputs: outputs)
+            // Explicitly injected stores must never perform maintenance on shared temporary files.
+            if managesTemporaryFiles {
+                let temporary = FileManager.default.temporaryDirectory, outputs = outputsDir, inputs = referencesDir
+                Task.detached(priority: .background) {
+                    _ = Self.removeStaleTemporaryFiles(temporary: temporary, outputs: outputs, references: inputs)
+                }
             }
             await refreshEngineStatus()
         } catch LibraryError.missingProject {
             libraryIssue = "VoiceShadows can’t find its project folder. Connect the drive that holds it and try again, or use a library in your user folder instead."
+        } catch LibraryError.invalidMetadata {
+            libraryIssue = "VoiceData/library.json contains invalid audio names, timing or duplicate IDs. Restore a valid copy and try again. No library data was changed."
+        } catch LibraryError.invalidStorage {
+            libraryIssue = "Check that VoiceData contains a regular library.json file and real references and outputs folders. Replace any links there with the original files or folders, then try again."
         } catch {
             libraryIssue = "Your library could not be opened. Check VoiceData/library.json and folder access. " + error.localizedDescription
         }
@@ -256,7 +266,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func makeNewRecordingURL() -> URL {
-        let filename = "take-\(UUID().uuidString.prefix(8).lowercased()).wav"
+        let filename = "take-\(UUID().uuidString.lowercased()).wav"
         return referencesDir.appendingPathComponent(filename)
     }
 
@@ -341,7 +351,7 @@ final class WorkspaceStore: ObservableObject {
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         let ext = sourceURL.pathExtension.lowercased()
         let formatLabel = ext.isEmpty ? "AUDIO" : ext.uppercased()
-        let destFilename = "import-\(UUID().uuidString.prefix(8).lowercased()).wav"
+        let destFilename = "import-\(UUID().uuidString.lowercased()).wav"
         let destURL = referencesDir.appendingPathComponent(destFilename)
         importsInProgress += 1
         statusBanner = "Importing “\(baseName)”…"
@@ -389,19 +399,22 @@ final class WorkspaceStore: ObservableObject {
         -> (analysis: AudioAnalysis, start: Double, end: Double) {
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
-        do {
-            if sourceURL.pathExtension.lowercased() == "wav" {
-                try FileManager.default.copyItem(at: sourceURL, to: destURL)
-            } else {
-                try convertToWAV(inputURL: sourceURL, outputURL: destURL)
-            }
-            let analysis = try analyzeWAV(at: destURL)
-            let window = analysis.duration > 45.0 ? findBestWindow(at: destURL, targetSeconds: 18.0) : (0.0, 0.0)
-            return (analysis, window.0, window.1)
-        } catch {
-            try? FileManager.default.removeItem(at: destURL)
-            throw error
+        let fm = FileManager.default
+        let input = sourceURL.resolvingSymlinksInPath()
+        guard input.isFileURL, try fileType(input) == .typeRegular else { throw CocoaError(.fileReadUnsupportedScheme) }
+        // A failed copy must never clean up an existing recording. Publish the
+        // validated file with a non-replacing move, on the same volume.
+        let staged = destURL.deletingLastPathComponent().appendingPathComponent(".vs-import-\(UUID()).wav")
+        defer { try? fm.removeItem(at: staged) }
+        if sourceURL.pathExtension.lowercased() == "wav" {
+            try fm.copyItem(at: input, to: staged)
+        } else {
+            try convertToWAV(inputURL: input, outputURL: staged)
         }
+        let analysis = try analyzeWAV(at: staged)
+        let window = analysis.duration > 45.0 ? findBestWindow(at: staged, targetSeconds: 18.0) : (0.0, 0.0)
+        try fm.moveItem(at: staged, to: destURL)
+        return (analysis, window.0, window.1)
     }
 
     func autoTranscribeSelected() {
@@ -522,9 +535,13 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    private func sourceIsAvailable(_ voice: VoiceReference) -> Bool {
+        (try? Self.fileType(referencesDir)) == .typeDirectory && Self.isAvailableAudio(audioURL(for: voice))
+    }
+
     func restore(_ clip: GeneratedClip) -> (script: String, settings: SynthesisSettings)? {
         guard let voice = references.first(where: { $0.id == clip.referenceId }),
-              FileManager.default.fileExists(atPath: audioURL(for: voice).path),
+              sourceIsAvailable(voice),
               var saved = clip.settings, saved.issue(for: clip.scriptText) == nil else {
             errorBanner = "This clip’s original voice or settings are unavailable. You can still reuse its script."
             return nil
@@ -544,6 +561,14 @@ final class WorkspaceStore: ObservableObject {
             return
         }
         guard !isGenerating else { return }
+        guard sourceIsAvailable(ref) else {
+            errorBanner = "The original voice file is unavailable. Return it to VoiceData/references or import it again."
+            return
+        }
+        guard (try? Self.fileType(outputsDir)) == .typeDirectory else {
+            errorBanner = "The output folder is unavailable. Restore VoiceData/outputs and try again."
+            return
+        }
         if let issue = ref.guidance ?? settings.issue(for: scriptText) {
             errorBanner = issue
             return
@@ -564,23 +589,27 @@ final class WorkspaceStore: ObservableObject {
         statusBanner = nil
         lastGenerationFailure = nil
         lastRequest = (scriptText, settings)
+        cancellationRequested = false
         isGenerating = true
         generationStartedAt = Date()
         generationProgress = 0.02
         generationMessage = "Starting the voice engine…"
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("voiceshadows-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let transcriptURL = tempDir.appendingPathComponent("transcript.txt")
         let scriptURL = tempDir.appendingPathComponent("script.txt")
-        let outputFilename = "clone-\(UUID().uuidString.prefix(8).lowercased()).wav"
+        let outputFilename = "clone-\(UUID().uuidString.lowercased()).wav"
         let outputURL = outputsDir.appendingPathComponent(outputFilename)
 
+        var createdTempDir = false
         do {
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            createdTempDir = true
             try ref.transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
             try cleanedScript.write(to: scriptURL, atomically: true, encoding: .utf8)
         } catch {
-            try? FileManager.default.removeItem(at: tempDir)
+            if createdTempDir { try? FileManager.default.removeItem(at: tempDir) }
             isGenerating = false
             generationStartedAt = nil
             errorBanner = "Couldn’t prepare the script for the engine. Check free disk space and try again. (\(error.localizedDescription))"
@@ -615,7 +644,6 @@ final class WorkspaceStore: ObservableObject {
         let process = launched.process
         let stdoutPipe = launched.output
         let stderrPipe = launched.diagnostics
-        self.activeProcess = process
 
         let refSnapshot = ref
         let presetLabel = settings.preset.rawValue
@@ -623,7 +651,14 @@ final class WorkspaceStore: ObservableObject {
         Task.detached(priority: .userInitiated) {
             var lastError: String?
             do {
+                // Cancel can arrive before launch, during run(), or after the child
+                // exits. Publish only a started process, then honor a queued cancel.
+                if await self.cancellationRequested { throw CancellationError() }
                 try process.run()
+                await MainActor.run {
+                    self.activeProcess = process
+                    if self.cancellationRequested && process.isRunning { process.terminate() }
+                }
                 // Drain both pipes concurrently so verbose model logs cannot stall generation.
                 let diagnostics = Task.detached {
                     let handle = stderrPipe.fileHandleForReading
@@ -654,6 +689,7 @@ final class WorkspaceStore: ObservableObject {
                                 let msg = obj["message"] as? String ?? "Synthesizing…"
                                 let pct = max(0.05, min(1.0, Double(completed) / Double(total)))
                                 await MainActor.run {
+                                    guard !self.cancellationRequested else { return }
                                     self.generationProgress = pct
                                     self.generationMessage = msg
                                 }
@@ -669,17 +705,14 @@ final class WorkspaceStore: ObservableObject {
                 try? FileManager.default.removeItem(at: tempDir)
 
                 let exitCode = process.terminationStatus
-                let produced = exitCode == 0 && FileManager.default.fileExists(atPath: outputURL.path)
-                if !produced {
-                    // A failed run never lists its output, so don't leave it in the library folder.
-                    try? FileManager.default.removeItem(at: outputURL)
-                }
-                let dur = produced ? ((try? Self.analyzeWAV(at: outputURL).duration) ?? 0) : 0
+                let duration = exitCode == 0 && lastError == nil && Self.isAvailableAudio(outputURL)
+                    ? try? Self.analyzeWAV(at: outputURL).duration : nil
                 await MainActor.run {
-                    self.activeProcess = nil
-                    self.isGenerating = false
-                    self.generationStartedAt = nil
-                    if produced {
+                    self.finishGeneration()
+                    if self.cancellationRequested || exitCode == 130 || exitCode == 15 {
+                        _ = unlink(outputURL.path)
+                        self.reportCancellation()
+                    } else if let dur = duration, dur.isFinite, dur > 0 {
                         let clip = GeneratedClip(
                             id: UUID(),
                             referenceId: refSnapshot.id,
@@ -692,15 +725,20 @@ final class WorkspaceStore: ObservableObject {
                             settings: settings
                         )
                         self.generatedClips.insert(clip, at: 0)
-                        self.saveLibrary()
+                        guard self.saveLibrary() else {
+                            self.generationMessage = "Library not saved"
+                            self.errorBanner = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
+                            self.bannerAction = .showInFinder(outputURL)
+                            return
+                        }
                         self.generationProgress = 1.0
                         self.generationMessage = "Done"
                         self.statusBanner = "Generated a \(String(format: "%.1f", dur)) s take. It’s at the top of Clips."
                         self.bannerAction = .showInFinder(outputURL)
-                    } else if exitCode == 130 || exitCode == 15 {
-                        self.statusBanner = "Generation cancelled. Nothing was saved."
                     } else {
-                        let failure = Self.generationFailure(engineMessage: lastError, diagnostics: errText, exitCode: exitCode)
+                        _ = unlink(outputURL.path)
+                        let message = lastError ?? (exitCode == 0 ? "The engine didn’t return playable audio. Try again." : nil)
+                        let failure = Self.generationFailure(engineMessage: message, diagnostics: errText, exitCode: exitCode)
                         self.lastGenerationFailure = failure.message
                         self.errorBanner = failure.message
                         self.bannerAction = failure.action
@@ -709,9 +747,11 @@ final class WorkspaceStore: ObservableObject {
             } catch {
                 try? FileManager.default.removeItem(at: tempDir)
                 await MainActor.run {
-                    self.activeProcess = nil
-                    self.isGenerating = false
-                    self.generationStartedAt = nil
+                    self.finishGeneration()
+                    if self.cancellationRequested {
+                        self.reportCancellation()
+                        return
+                    }
                     let message = "The voice engine couldn’t start. Its Python environment may have moved or been removed. Run setup again for this engine folder. (\(error.localizedDescription))"
                     self.lastGenerationFailure = message
                     self.errorBanner = message
@@ -736,9 +776,23 @@ final class WorkspaceStore: ObservableObject {
         return (process, output, diagnostics)
     }
 
+    private func finishGeneration() {
+        activeProcess = nil
+        isGenerating = false
+        generationStartedAt = nil
+    }
+
+    private func reportCancellation() {
+        generationProgress = 0
+        generationMessage = "Cancelled"
+        statusBanner = "Generation cancelled. Nothing was saved."
+    }
+
     func cancelGeneration() {
+        guard isGenerating, !cancellationRequested else { return }
+        cancellationRequested = true
         generationMessage = "Cancelling…"
-        activeProcess?.terminate()
+        if let activeProcess, activeProcess.isRunning { activeProcess.terminate() }
     }
 
     func retryLastGeneration() {
@@ -764,24 +818,46 @@ final class WorkspaceStore: ObservableObject {
         return ("Generation stopped unexpectedly (\(detail)). Try again. If it keeps happening, run setup again.", .retryGeneration)
     }
 
-    /// Removes private temporary files left by a crash or force quit: script and transcript
-    /// copies, preview and transcription slices in the temporary folder, and an engine work
-    /// folder in outputs. Only items older than `age` are removed so another running copy
-    /// of the app keeps its files.
-    nonisolated static func removeStaleTemporaryFiles(temporary: URL, outputs: URL, olderThan age: TimeInterval = 600,
-                                                      now: Date = Date()) -> Int {
+    /// Recognize only our exact scratch names and expected contents. Never recursively
+    /// delete a directory based on its prefix, even when its modification time is old.
+    nonisolated static func removeStaleTemporaryFiles(temporary: URL, outputs: URL, references: URL? = nil,
+                                                      olderThan age: TimeInterval = 600, now: Date = Date()) -> Int {
         let fm = FileManager.default
         var removed = 0
-        let rules: [(URL, [String])] = [
-            (temporary, ["voiceshadows-", "vs-transcribe-", "vs-preview-"]),
-            (outputs, [".voiceshadows-"]),
-        ]
-        for (folder, prefixes) in rules {
-            guard let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
-            for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
-                let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
-                guard now.timeIntervalSince(modified) > age else { continue }
-                if (try? fm.removeItem(at: item)) != nil { removed += 1 }
+        func isStale(_ url: URL, _ type: FileAttributeType) -> Bool {
+            guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+                  attrs[.type] as? FileAttributeType == type,
+                  let modified = attrs[.modificationDate] as? Date else { return false }
+            return now.timeIntervalSince(modified) > age
+        }
+        func prune(_ url: URL, allowing names: Set<String>) {
+            guard isStale(url, .typeDirectory),
+                  let items = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil),
+                  items.allSatisfy({ names.contains($0.lastPathComponent) && isStale($0, .typeRegular) })
+            else { return }
+            for item in items { _ = unlink(item.path) }
+            if rmdir(url.path) == 0 { removed += 1 }
+        }
+        for folder in [temporary, outputs, references].compactMap({ $0 }) {
+            guard (try? fileType(folder)) == .typeDirectory,
+                  let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { continue }
+            for item in items {
+                let name = item.lastPathComponent
+                if folder == outputs {
+                    // Python tempfile.TemporaryDirectory adds eight lowercase letters, digits or underscores.
+                    if name.wholeMatch(of: /\.voiceshadows-[a-z0-9_]{8}/) != nil {
+                        prune(item, allowing: ["cloned.wav"])
+                    }
+                } else if folder == temporary, name.hasPrefix("voiceshadows-"),
+                          UUID(uuidString: String(name.dropFirst("voiceshadows-".count))) != nil {
+                    prune(item, allowing: ["transcript.txt", "script.txt"])
+                } else {
+                    let prefixes = folder == temporary ? ["vs-transcribe-", "vs-preview-"] : [".vs-import-"]
+                    guard let prefix = prefixes.first(where: { name.hasPrefix($0) }), name.hasSuffix(".wav"),
+                          UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(4))) != nil,
+                          isStale(item, .typeRegular) else { continue }
+                    if unlink(item.path) == 0 { removed += 1 }
+                }
             }
         }
         return removed
@@ -789,14 +865,39 @@ final class WorkspaceStore: ObservableObject {
 
     // MARK: - Persistence
 
+    private nonisolated static func fileType(_ url: URL) throws -> FileAttributeType? {
+        do {
+            return try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    private nonisolated static func isAvailableAudio(_ url: URL) -> Bool {
+        (try? fileType(url)) == .typeRegular && FileManager.default.isReadableFile(atPath: url.path)
+    }
+
     private struct LibrarySnapshot: Codable {
         var references: [VoiceReference]
         var generatedClips: [GeneratedClip]
         var selectedReferenceId: UUID?
+
+        func validate() throws {
+            func validName(_ name: String) -> Bool {
+                !name.isEmpty && name != "." && name != ".." && !name.unicodeScalars.contains("/") && !name.unicodeScalars.contains("\0")
+            }
+            guard Set(references.map(\.id)).count == references.count,
+                  Set(generatedClips.map(\.id)).count == generatedClips.count,
+                  references.allSatisfy({ validName($0.audioFilename) && $0.duration > 0 &&
+                      (0...$0.duration).contains($0.trimStart) && (0...$0.duration).contains($0.trimEnd) }),
+                  generatedClips.allSatisfy({ validName($0.audioFilename) && $0.duration >= 0 })
+            else { throw LibraryError.invalidMetadata }
+        }
     }
 
-    func saveLibrary() {
-        guard libraryReady else { return }
+    @discardableResult
+    func saveLibrary() -> Bool {
+        guard libraryReady else { return false }
         let snap = LibrarySnapshot(
             references: references + unavailableReferences,
             generatedClips: generatedClips,
@@ -807,8 +908,10 @@ final class WorkspaceStore: ObservableObject {
         encoder.dateEncodingStrategy = .iso8601
         do {
             try encoder.encode(snap).write(to: libraryFileURL, options: .atomic)
+            return true
         } catch {
             errorBanner = "Could not save library. " + error.localizedDescription
+            return false
         }
     }
 
@@ -824,13 +927,20 @@ final class WorkspaceStore: ObservableObject {
         let referencesDir = dataRoot.appendingPathComponent("references", isDirectory: true)
         let outputsDir = dataRoot.appendingPathComponent("outputs", isDirectory: true)
         if requireEngineSource && !fm.fileExists(atPath: engineScript.path) { throw LibraryError.missingProject }
+        // A relocated project or library is supported. Beneath the library
+        // root the registry and audio directories must be ordinary entries.
+        for folder in [referencesDir, outputsDir] {
+            if let type = try fileType(folder), type != .typeDirectory { throw LibraryError.invalidStorage }
+        }
         var snapshot: LibrarySnapshot
-        do {
+        if let type = try fileType(libraryFileURL) {
+            guard type == .typeRegular else { throw LibraryError.invalidStorage }
             let data = try Data(contentsOf: libraryFileURL)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             snapshot = try decoder.decode(LibrarySnapshot.self, from: data)
-        } catch CocoaError.fileReadNoSuchFile {
+            try snapshot.validate()
+        } else {
             snapshot = LibrarySnapshot(references: [], generatedClips: [], selectedReferenceId: nil)
         }
         for folder in [referencesDir, outputsDir] {
@@ -843,12 +953,12 @@ final class WorkspaceStore: ObservableObject {
         }
         // Missing files may be temporary. Preserve their metadata on every save.
         let missingReferences = snapshot.references.filter {
-            !fm.isReadableFile(atPath: referencesDir.appendingPathComponent($0.audioFilename).path)
+            !isAvailableAudio(referencesDir.appendingPathComponent($0.audioFilename))
         }
         let hidden = Set(missingReferences.map(\.id))
         snapshot.references.removeAll { hidden.contains($0.id) }
         let missingClips = snapshot.generatedClips.filter {
-            !fm.isReadableFile(atPath: outputsDir.appendingPathComponent($0.audioFilename).path)
+            !isAvailableAudio(outputsDir.appendingPathComponent($0.audioFilename))
         }
         return OpenedLibrary(library: snapshot, unavailableReferences: missingReferences,
                              unavailableClipIDs: Set(missingClips.map(\.id)))

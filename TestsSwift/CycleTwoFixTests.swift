@@ -125,7 +125,15 @@ private let passage = CalibrationScript.all[1]
     #expect(player.loadingURL == nil)
     #expect(player.failure == nil)
     #expect(abs(player.duration - 6) < 0.05)
+    #expect(player.trackingPlayback)
+    #expect(player.pauseOrResume())
+    #expect(!player.trackingPlayback)
+    player.seek(2)
+    #expect(player.currentTime == 2)
+    #expect(player.pauseOrResume())
+    #expect(player.trackingPlayback)
     player.stop()
+    #expect(!player.trackingPlayback)
     let slices = try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
         .filter { $0.hasPrefix("vs-preview-") }
     #expect(slices.isEmpty, "Preview slices must be removed after loading")
@@ -228,12 +236,22 @@ private let passage = CalibrationScript.all[1]
     defer { try? fm.removeItem(at: base) }
     for folder in [temporary, outputs] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
     let old = Date().addingTimeInterval(-3600)
-    let stale = [temporary.appendingPathComponent("voiceshadows-ABC"), temporary.appendingPathComponent("vs-preview-1.wav"),
-                 temporary.appendingPathComponent("vs-transcribe-2.wav"), outputs.appendingPathComponent(".voiceshadows-xyz")]
-    let fresh = temporary.appendingPathComponent("vs-preview-new.wav")
+    let scripts = temporary.appendingPathComponent("voiceshadows-\(UUID())")
+    let engine = outputs.appendingPathComponent(".voiceshadows-1z3ry9_u")
+    let stale = [scripts, temporary.appendingPathComponent("vs-preview-\(UUID()).wav"),
+                 temporary.appendingPathComponent("vs-transcribe-\(UUID()).wav"), engine]
+    let fresh = temporary.appendingPathComponent("vs-preview-\(UUID()).wav")
     let unrelated = [temporary.appendingPathComponent("preview-other-app.wav"), outputs.appendingPathComponent("clone-1.wav")]
     for url in stale + [fresh] + unrelated {
-        try Data([1]).write(to: url)
+        if url == scripts || url == engine {
+            try fm.createDirectory(at: url, withIntermediateDirectories: false)
+            let path = url == scripts ? "script.txt" : "cloned.wav"
+            let payload = url.appendingPathComponent(path)
+            try Data([1]).write(to: payload)
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: payload.path)
+        } else {
+            try Data([1]).write(to: url)
+        }
         if stale.contains(url) || unrelated.contains(url) {
             try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
         }
