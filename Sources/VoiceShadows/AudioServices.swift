@@ -243,6 +243,7 @@ final class AudioRecorder: ObservableObject {
 
 @MainActor
 final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published var failure: String?
     @Published var playingURL: URL?
     @Published var isPlaying = false
     @Published var currentTime: Double = 0
@@ -270,7 +271,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             p.delegate = self
             p.prepareToPlay()
-            guard p.play() else { return }
+            guard p.play() else { failure = "Playback failed. Check your audio output."; return }
             self.player = p
             self.playingURL = url
             self.duration = p.duration
@@ -283,6 +284,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
             }
         } catch {
+            failure = "Could not play audio. " + error.localizedDescription
             stop()
         }
     }
@@ -304,7 +306,9 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let completed = ObjectIdentifier(player)
         Task { @MainActor in
+            guard let active = self.player, ObjectIdentifier(active) == completed else { return }
             self.stop()
         }
     }

@@ -94,7 +94,7 @@ struct SpeechView: View {
                     Spacer()
                     Button("Generate Speech", systemImage: "waveform") {
                         store.generateSpeech(scriptText: script, settings: settings)
-                    }.keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
+                    }.keyboardShortcut(.return, modifiers: .command).primaryControl()
                         .controlSize(.large).disabled(issue != nil)
                 }.padding(20)
             }
@@ -112,7 +112,7 @@ struct SpeechView: View {
                 Spacer()
                 Text(String(format: "%.2f", value.wrappedValue) + unit).monospacedDigit().foregroundStyle(.secondary)
             }
-            Slider(value: value, in: range, step: 0.01).accessibilityLabel(label)
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 * 100).rounded() / 100 }), in: range).accessibilityLabel(label)
         }
     }
 }
@@ -121,10 +121,12 @@ struct ClipsView: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var player: AudioPlayer
     @Binding var script: String
+    @Binding var settings: SynthesisSettings
     @Binding var tab: StudioTab
     @State private var query = ""
     @State private var longest = false
     @State private var removal: GeneratedClip?
+    @State private var restore = false
     @State private var reuse: GeneratedClip?
 
     var body: some View {
@@ -156,10 +158,20 @@ struct ClipsView: View {
                   primaryButton: .destructive(Text("Move to Trash")) { player.stop(); store.deleteClip(clip) },
                   secondaryButton: .cancel())
         }
-        .alert("Replace the current script?", isPresented: Binding(get: { reuse != nil }, set: { if !$0 { reuse = nil } })) {
-            Button("Replace", role: .destructive) { if let reuse { script = reuse.scriptText; tab = .clone } }
+        .alert(restore ? "Replace the voice, script and settings?" : "Replace the current script?", isPresented: Binding(get: { reuse != nil }, set: { if !$0 { reuse = nil } })) {
+            Button("Replace", role: .destructive) { if let reuse { load(reuse) } }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private func load(_ clip: GeneratedClip) {
+        if restore, let snapshot = clip.settings {
+            settings = snapshot
+            store.selectedReferenceId = clip.referenceId
+            store.saveLibrary()
+        }
+        script = clip.scriptText
+        tab = .clone
     }
 
     private func row(_ clip: GeneratedClip) -> some View {
@@ -183,7 +195,14 @@ struct ClipsView: View {
             Button("Export…") { store.exportClip(clip) }
             Menu("Clip actions", systemImage: "ellipsis.circle") {
                 Button("Reuse Script") {
-                    if script.isEmpty { script = clip.scriptText; tab = .clone } else { reuse = clip }
+                    restore = false
+                    if script.isEmpty { load(clip) } else { reuse = clip }
+                }
+                if clip.settings != nil {
+                    Button("Reuse Voice, Script and Settings") {
+                        restore = true
+                        reuse = clip
+                    }.disabled(!store.references.contains { $0.id == clip.referenceId })
                 }
                 Button("Copy Script") {
                     NSPasteboard.general.clearContents()

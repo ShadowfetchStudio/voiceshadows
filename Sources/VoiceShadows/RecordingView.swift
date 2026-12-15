@@ -102,7 +102,7 @@ struct RecordingView: View {
                 Button(action: record) {
                     Label(recorder.isRecording ? "Stop & Save" : "Record", systemImage: recorder.isRecording ? "stop.fill" : "record.circle")
                         .font(.headline).frame(minWidth: 108).padding(.vertical, 5)
-                }.buttonStyle(.borderedProminent).tint(.red).controlSize(.large).buttonBorderShape(.capsule)
+                }.primaryControl().tint(.red).controlSize(.large).buttonBorderShape(.capsule)
                     .keyboardShortcut("r").disabled(recorder.requesting || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let error = recorder.permissionError { Text(error).foregroundStyle(.red).textSelection(.enabled) }

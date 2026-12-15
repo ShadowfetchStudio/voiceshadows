@@ -52,15 +52,14 @@ final class WorkspaceStore: ObservableObject {
         if let env = ProcessInfo.processInfo.environment["VOICESHADOWS_ROOT"], !env.isEmpty {
             return URL(fileURLWithPath: env, isDirectory: true)
         }
-        let defaultWorkspace = URL(fileURLWithPath: "/Volumes/NVME1TB/AI-Workspace/projects/voiceshadows", isDirectory: true)
-        if fm.fileExists(atPath: defaultWorkspace.appendingPathComponent("runtime/engine.py").path) {
-            return defaultWorkspace
-        }
         let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        if fm.fileExists(atPath: bundleParent.appendingPathComponent("runtime/engine.py").path) {
-            return bundleParent
+        let workingDirectory = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
+        for root in [bundleParent, workingDirectory] {
+            if fm.fileExists(atPath: root.appendingPathComponent("runtime/engine.py").path) {
+                return root
+            }
         }
-        return defaultWorkspace
+        return bundleParent
     }
 
     var selectedReference: VoiceReference? {
@@ -438,7 +437,8 @@ final class WorkspaceStore: ObservableObject {
                             audioFilename: outputFilename,
                             duration: dur,
                             presetLabel: presetLabel,
-                            createdAt: Date()
+                            createdAt: Date(),
+                            settings: settings
                         )
                         self.generatedClips.insert(clip, at: 0)
                         self.saveLibrary()
@@ -484,7 +484,8 @@ final class WorkspaceStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(snap) {
-            try? data.write(to: libraryFileURL, options: .atomic)
+            do { try data.write(to: libraryFileURL, options: .atomic) }
+            catch { errorBanner = "Could not save library. " + error.localizedDescription }
         }
     }
 

@@ -32,6 +32,10 @@ struct VoiceShadowsApp: App {
         .defaultSize(width: 1160, height: 760)
         .commands {
             SidebarCommands()
+            CommandGroup(after: .newItem) {
+                Button("Import Audio…") { store.presentImportWAVPanel() }
+                    .keyboardShortcut("i").disabled(recorder.busy)
+            }
             CommandMenu("Studio") {
                 ForEach(Array(StudioTab.allCases.enumerated()), id: \.offset) { index, page in
                     Button(page.rawValue) { tab = page }
@@ -100,7 +104,7 @@ struct ContentView: View {
                             }
                         }
                     case .clone: SpeechView(script: $script, settings: $settings, tab: $tab)
-                    case .clips: ClipsView(script: $script, tab: $tab)
+                    case .clips: ClipsView(script: $script, settings: $settings, tab: $tab)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if store.isGenerating {
@@ -115,17 +119,17 @@ struct ContentView: View {
             .navigationTitle(tab.rawValue)
             .toolbar {
                 Button("Import Audio", systemImage: "square.and.arrow.down") { store.presentImportWAVPanel() }
-                    .keyboardShortcut("i").disabled(recorder.busy).help("Import audio (⌘I)")
+                    .disabled(recorder.busy).help("Import audio (⌘I)")
                 Menu("Appearance", systemImage: "circle.lefthalf.filled") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
                     }
-                }.help("Window appearance")
+                }.accessibilityLabel("Appearance").help("Window appearance")
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
             }
         }
-        .onChange(of: store.references.first?.id) {
-            if store.references.first != nil && tab == .record && !recorder.busy { tab = .inspect }
+        .onChange(of: player.failure) {
+            if let message = player.failure { store.errorBanner = message; player.failure = nil }
         }
         .onChange(of: store.references.count) { old, new in
             if new > old { query = ""; tab = .inspect }
@@ -226,5 +230,15 @@ extension View {
     func panel() -> some View {
         padding(20).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).stroke(.primary.opacity(0.08)))
+    }
+}
+
+extension View {
+    @ViewBuilder func primaryControl() -> some View {
+        if #available(macOS 26, *) {
+            self.buttonStyle(.glassProminent)
+        } else {
+            self.buttonStyle(.borderedProminent)
+        }
     }
 }

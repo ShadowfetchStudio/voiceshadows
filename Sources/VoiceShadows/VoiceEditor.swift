@@ -51,7 +51,7 @@ struct VoiceEditor: View {
                     }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
                 }
                 HStack {
-                    Text(String(format: "%@   ·   %.1f kHz   ·   %.2f sec   ·   Peak %.1f dBFS", voice.originalFormat ?? "WAV", Double(voice.sampleRate)/1000, voice.duration, voice.peakDb))
+                    Text(String(format: "%@   ·   %g kHz   ·   %.2f sec   ·   Peak %.1f dBFS", voice.originalFormat ?? "WAV", Double(voice.sampleRate)/1000, voice.duration, voice.peakDb))
                     if voice.clipped { Label("Clipped", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 }.foregroundStyle(.secondary)
                 VStack(spacing: 14) {
@@ -86,7 +86,7 @@ struct VoiceEditor: View {
                     Text(voice.guidance ?? "Check every word against the selected segment.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Create Speech", systemImage: "arrow.right") { tab = .clone }
-                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(!voice.isReadyForCloning)
+                        .primaryControl().controlSize(.large).disabled(!voice.isReadyForCloning)
                 }
             }.padding(26).frame(maxWidth: 1000)
         }
@@ -140,7 +140,7 @@ struct VoiceEditor: View {
                     let rect = CGRect(x: x, y: (size.height - h)/2, width: max(1, step * 0.72), height: h)
                     context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(x >= left && x <= right ? .indigo : .secondary.opacity(0.45)))
                 }
-                for x in [left, right] {
+                for x in [max(5, left), min(width - 5, right)] {
                     context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(.indigo))
                     context.fill(Path(roundedRect: CGRect(x: x - 5, y: size.height / 2 - 14, width: 10, height: 28), cornerRadius: 5), with: .color(.indigo))
                 }

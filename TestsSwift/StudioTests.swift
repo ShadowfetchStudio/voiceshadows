@@ -36,3 +36,23 @@ import Testing
     ref.moveBoundary(start: false, to: 200)
     #expect(ref.segmentEnd == 100)
 }
+
+@Test func clipCompatibilityAndSettings() throws {
+    var clip = GeneratedClip(id: UUID(), referenceId: UUID(), referenceName: "Morning",
+        scriptText: "The river", audioFilename: "voice.wav", duration: 3, presetLabel: "Balanced", createdAt: Date())
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    let legacy = try decoder.decode(GeneratedClip.self, from: encoder.encode(clip))
+    #expect(legacy.settings == nil)
+    #expect(legacy.matches("river"))
+    #expect(legacy.matches("balanced"))
+    var settings = SynthesisSettings()
+    settings.apply(.expressive)
+    settings.speed = 1.15
+    settings.seedText = "42"
+    clip.settings = settings
+    let saved = try decoder.decode(GeneratedClip.self, from: encoder.encode(clip))
+    #expect(saved.settings?.speed == 1.15)
+    #expect(saved.settings?.seedText == "42")
+    #expect(saved.settings?.preset == .expressive)
+}

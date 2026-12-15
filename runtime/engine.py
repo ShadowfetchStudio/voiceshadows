@@ -369,7 +369,7 @@ def synthesize(args) -> None:
     if not chunks:
         raise ValueError("Enter a script before generating speech.")
 
-    emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base (bf16)…")
+    emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
     set_offline_environment(runtime_dir)
 
     with redirect_stdout(sys.stderr):

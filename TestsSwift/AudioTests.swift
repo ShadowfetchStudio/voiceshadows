@@ -48,3 +48,20 @@ import Testing
     try WorkspaceStore.exportWAV(from: source, to: destination)
     #expect(try Data(contentsOf: destination) == Data([2]))
 }
+
+@Test func waveformIncludesRightChannelAcrossBuffers() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 2)!
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000)!
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<48000 {
+            buffer.floatChannelData![0][i] = 0
+            buffer.floatChannelData![1][i] = (24000..<36000).contains(i) ? 0.75 : 0
+        }
+        try file.write(from: buffer)
+    }
+    #expect(try Waveform.peaks(url: url, count: 4) == [0, 0, 0.75, 0])
+}

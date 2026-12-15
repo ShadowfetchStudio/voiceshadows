@@ -120,9 +120,10 @@ struct GeneratedClip: Identifiable, Codable, Hashable {
     var duration: Double
     var presetLabel: String
     var createdAt: Date
+    var settings: SynthesisSettings? = nil
 }
 
-enum SynthesisPreset: String, CaseIterable, Identifiable {
+enum SynthesisPreset: String, Codable, CaseIterable, Identifiable {
     case precision = "Precision Enunciation"
     case balanced = "Balanced Studio"
     case expressive = "Expressive"
@@ -146,7 +147,7 @@ enum SynthesisPreset: String, CaseIterable, Identifiable {
     }
 }
 
-struct SynthesisSettings {
+struct SynthesisSettings: Codable, Hashable {
     var preset: SynthesisPreset = .precision
     var temperature: Double = 0.55
     var topP: Double = 0.90
