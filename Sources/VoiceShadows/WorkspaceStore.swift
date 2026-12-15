@@ -907,6 +907,15 @@ final class WorkspaceStore: ObservableObject {
         (try? fileType(url)) == .typeRegular && FileManager.default.isReadableFile(atPath: url.path)
     }
 
+    func playableClipURL(_ clip: GeneratedClip) -> URL? {
+        let url = audioURL(for: clip)
+        guard (try? Self.fileType(outputsDir)) == .typeDirectory, Self.isAvailableAudio(url) else {
+            errorBanner = "This take is unavailable. Return its WAV to VoiceData/outputs and try again."
+            return nil
+        }
+        return url
+    }
+
     private struct LibrarySnapshot: Codable {
         var references: [VoiceReference]
         var generatedClips: [GeneratedClip]
@@ -934,7 +943,7 @@ final class WorkspaceStore: ObservableObject {
             selectedReferenceId: selectedReferenceId
         )
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         do {
             try encoder.encode(snap).write(to: libraryFileURL, options: .atomic)

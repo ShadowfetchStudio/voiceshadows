@@ -98,6 +98,22 @@ final class StudioSession: ObservableObject {
         return store.generatedClips.first { $0.id == selectedClipID && $0.matches(query) }
     }
 
+    /// Library order is stable even when the list is sorted by duration.
+    func comparison(in store: WorkspaceStore) -> (next: GeneratedClip, number: Int, count: Int)? {
+        guard tab == .clips, let clip = selectedClip(in: store),
+              !clip.scriptText.isEmpty, !store.unavailableClipIDs.contains(clip.id) else { return nil }
+        let takes = store.generatedClips.filter {
+            $0.scriptText == clip.scriptText && !store.unavailableClipIDs.contains($0.id) && $0.matches(query)
+        }
+        guard takes.count > 1, let index = takes.firstIndex(where: { $0.id == clip.id }) else { return nil }
+        return (takes[(index + 1) % takes.count], index + 1, takes.count)
+    }
+
+    func nextTake(store: WorkspaceStore, player: AudioPlayer) {
+        guard let take = comparison(in: store)?.next, let url = store.playableClipURL(take) else { return }
+        if player.audition(url) { selectedClipID = take.id }
+    }
+
     func canExport(store: WorkspaceStore) -> Bool {
         guard tab == .clips, let clip = selectedClip(in: store) else { return false }
         return !store.unavailableClipIDs.contains(clip.id)
@@ -124,7 +140,7 @@ final class StudioSession: ObservableObject {
         case .clips:
             guard let clip = selectedClip(in: store),
                   !store.unavailableClipIDs.contains(clip.id) else { return false }
-            let url = store.audioURL(for: clip)
+            guard let url = store.playableClipURL(clip) else { return false }
             if player.playingURL == url, player.pauseOrResume() { return true }
             player.togglePlay(url: url)
             return true

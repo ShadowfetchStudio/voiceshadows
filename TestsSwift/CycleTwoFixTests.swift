@@ -279,3 +279,68 @@ private let passage = CalibrationScript.all[1]
     #expect(crash.message.contains("exit code 139"))
     #expect(!crash.message.contains("Traceback"))
 }
+
+@MainActor @Test func compactRegistryPreservesEveryTake() async throws {
+    let (store, root) = try await openStore()
+    defer { try? FileManager.default.removeItem(at: root) }
+    store.generatedClips = (0..<128).map { index in
+        GeneratedClip(id: UUID(), referenceId: UUID(), referenceName: "Studio", scriptText: "One\nTwo \(index)",
+            audioFilename: "clip-\(index).wav", duration: 2, presetLabel: "Balanced", createdAt: Date(),
+            settings: SynthesisSettings().resolved(isMP3: false, randomSeed: UInt32(index)))
+    }
+    try #require(store.saveLibrary())
+    let data = try Data(contentsOf: root.appendingPathComponent("VoiceData/library.json"))
+    print("128 synthetic clips, registry bytes", data.count)
+    #expect(!data.contains(10))
+    let other = WorkspaceStore(root: root)
+    await other.openLibrary()
+    #expect(other.generatedClips.map(\.scriptText) == store.generatedClips.map(\.scriptText))
+    #expect(other.generatedClips.map { $0.settings?.seedText } == store.generatedClips.map { $0.settings?.seedText })
+}
+
+@MainActor @Test func auditionMatchesVisibleScriptAndKeepsRelativePosition() async throws {
+    let (store, root) = try await openStore()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "vs-audition-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let session = StudioSession(defaults: defaults)
+    session.tab = .clips
+    let clips = (0..<4).map { index in
+        GeneratedClip(id: UUID(), referenceId: UUID(), referenceName: "Voice \(index)",
+            scriptText: index == 1 ? "Different" : "Same", audioFilename: "clip-\(index).wav",
+            duration: index == 3 ? 4 : 8, presetLabel: "Studio", createdAt: Date())
+    }
+    for i in [0, 1, 3] { try writeWAV(store.audioURL(for: clips[i]), seconds: clips[i].duration) }
+    store.generatedClips = clips
+    try #require(store.saveLibrary())
+    let reopened = WorkspaceStore(root: root)
+    await reopened.openLibrary()
+    let player = AudioPlayer()
+    player.volume = 0
+    defer { player.stop() }
+    session.selectedClipID = clips[0].id
+    session.query = "Voice 0"
+    #expect(session.comparison(in: reopened) == nil)
+    session.query = ""
+    #expect(session.comparison(in: reopened)?.count == 2)
+    try #require(session.playPause(store: reopened, player: player))
+    try #require(player.pauseOrResume())
+    player.seek(4)
+    session.nextTake(store: reopened, player: player)
+    #expect(session.selectedClipID == clips[3].id)
+    #expect(abs(player.currentTime - 2) < 0.03)
+    #expect(!player.isPlaying && !player.trackingPlayback)
+    try #require(player.pauseOrResume())
+    session.nextTake(store: reopened, player: player)
+    #expect(session.selectedClipID == clips[0].id)
+    #expect(player.isPlaying && player.trackingPlayback)
+    #expect(abs(player.currentTime - 4) < 0.4)
+    let moved = store.audioURL(for: clips[3])
+    try FileManager.default.removeItem(at: moved)
+    session.nextTake(store: reopened, player: player)
+    #expect(session.selectedClipID == clips[0].id && player.isPlaying)
+    #expect(reopened.errorBanner != nil)
+    session.tab = .clone
+    #expect(session.comparison(in: reopened) == nil)
+}

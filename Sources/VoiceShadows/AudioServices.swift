@@ -404,6 +404,44 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         startTracking()
     }
 
+    /// Compare performances of different lengths. Prepare the replacement before
+    /// touching the current player so a missing or damaged file cannot cut it off.
+    func audition(_ url: URL) -> Bool {
+        do {
+            let next = try AVAudioPlayer(contentsOf: url)
+            next.volume = volume
+            next.delegate = self
+            guard next.duration > 0, next.prepareToPlay() else {
+                failure = "This take couldn’t be prepared. Check its WAV file."
+                return false
+            }
+            let paused = player != nil && !isPlaying
+            if let player, player.duration > 0 {
+                let fraction = player.currentTime / player.duration
+                if fraction < 1 { next.currentTime = fraction * next.duration }
+            }
+            if !paused {
+                player?.pause()
+                guard next.play() else {
+                    if let player, !player.play() { stop() }
+                    failure = "Couldn’t play the next take. Check your audio output."
+                    return false
+                }
+            }
+            stop()
+            player = next
+            playingURL = url
+            duration = next.duration
+            currentTime = next.currentTime
+            isPlaying = !paused
+            if !paused { startTracking() }
+            return true
+        } catch {
+            failure = "Couldn’t compare this take. Its WAV may be damaged or missing."
+            return false
+        }
+    }
+
     private func startTracking() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in

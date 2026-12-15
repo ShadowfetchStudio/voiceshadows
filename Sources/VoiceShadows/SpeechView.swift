@@ -212,6 +212,22 @@ struct ClipsView: View {
                 }.fixedSize()
             }.padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
+            if let match = session.comparison(in: store) {
+                HStack {
+                    Text("Same script · \(match.number) of \(match.count)").monospacedDigit()
+                        .accessibilityLabel("Same script, take \(match.number) of \(match.count)")
+                    Spacer()
+                    Button("Next Take", systemImage: "arrow.triangle.2.circlepath") {
+                        session.nextTake(store: store, player: player)
+                    }
+                    .keyboardShortcut("]", modifiers: [.command, .shift])
+                    .help("Compare the same script at the same relative position (⇧⌘])")
+                    .accessibilityHint("Switches to the next reading of this script at the same relative position")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .background(.bar)
+                Divider()
+            }
             if results.isEmpty {
                 ContentUnavailableView {
                     Label(session.query.isEmpty ? "No Clips Yet" : "No Matching Clips", systemImage: "waveform")

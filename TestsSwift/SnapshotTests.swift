@@ -122,7 +122,7 @@ private func writeTone(_ url: URL, seconds: Double) throws {
     settings.speed = 1.05
     let clips = (0..<3).map { index in
         GeneratedClip(id: UUID(), referenceId: voice.id, referenceName: voice.name,
-                      scriptText: index == 0 ? CalibrationScript.testComparisonScript : "Take \(index + 1): welcome to the studio.",
+                      scriptText: index != 1 ? CalibrationScript.testComparisonScript : "Take \(index + 1): welcome to the studio.",
                       audioFilename: "clone-\(index).wav", duration: [12.4, 3.1, 2.7][index],
                       presetLabel: SynthesisPreset.allCases[index].rawValue,
                       createdAt: Date(timeIntervalSince1970: 1797339600 - Double(index) * 3600), settings: settings)
