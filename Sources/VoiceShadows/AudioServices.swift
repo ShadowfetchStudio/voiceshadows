@@ -328,7 +328,14 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var failure: String?
     @Published var playingURL: URL?
     @Published var isPlaying = false
-    @Published var currentTime: Double = 0
+    // Only the waveform cursor and scrubber should refresh at playback frequency.
+    @Observable fileprivate final class Position { var seconds = 0.0 }
+    private let position = Position()
+    private(set) var currentTime: Double {
+        get { position.seconds }
+        set { position.seconds = newValue }
+    }
+    var trackingPlayback: Bool { timer?.isValid == true }
     @Published var duration: Double = 0
 
     /// Set while a trimmed preview is being prepared off the main actor.
@@ -394,9 +401,14 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         duration = p.duration
         currentTime = 0
         isPlaying = true
+        startTracking()
+    }
+
+    private func startTracking() {
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let p = self.player else { return }
+                guard let self, self.isPlaying, let p = self.player else { return }
                 self.currentTime = p.currentTime
             }
         }
@@ -411,7 +423,19 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Space in a media view: pause or resume the current item without losing its position.
     func pauseOrResume() -> Bool {
         guard let player else { return false }
-        if player.isPlaying { player.pause(); isPlaying = false } else { isPlaying = player.play() }
+        if player.isPlaying {
+            player.pause()
+            timer?.invalidate()
+            timer = nil
+            currentTime = player.currentTime
+            isPlaying = false
+        } else if player.play() {
+            isPlaying = true
+            startTracking()
+        } else {
+            failure = "Playback couldn’t resume. Check your audio output and try again."
+            stop()
+        }
         return true
     }
 
