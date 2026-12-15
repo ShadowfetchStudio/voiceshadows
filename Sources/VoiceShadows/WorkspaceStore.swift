@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 final class WorkspaceStore: ObservableObject {
     @Published var references: [VoiceReference] = []
     @Published var generatedClips: [GeneratedClip] = []
+    @Published private(set) var unavailableClipIDs: Set<UUID> = []
+    private var unavailableReferences: [VoiceReference] = []
     @Published var selectedReferenceId: UUID?
     @Published private(set) var libraryIssue: String?
     @Published private(set) var libraryReady = false
@@ -56,10 +58,15 @@ final class WorkspaceStore: ObservableObject {
         defer { openingLibrary = false }
         libraryIssue = nil
         do {
-            let snapshot = try await Task.detached(priority: .userInitiated) { try self.readLibrary() }.value
-            references = snapshot.references
-            generatedClips = snapshot.generatedClips
-            selectedReferenceId = references.first { $0.id == snapshot.selectedReferenceId }?.id ?? references.first?.id
+            let opened = try await Task.detached(priority: .userInitiated) { try self.readLibrary() }.value
+            references = opened.library.references
+            generatedClips = opened.library.generatedClips
+            unavailableReferences = opened.unavailableReferences
+            unavailableClipIDs = opened.unavailableClipIDs
+            if !unavailableReferences.isEmpty {
+                statusBanner = "Some voice files are unavailable. Return them to VoiceData/references and reopen VoiceShadows. Your transcripts are saved."
+            }
+            selectedReferenceId = references.first { $0.id == opened.library.selectedReferenceId }?.id ?? references.first?.id
             checkEngineStatus()
             libraryReady = true
         } catch LibraryError.missingProject {
@@ -305,7 +312,11 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func deleteClip(_ clip: GeneratedClip) {
-        guard moveToTrash(audioURL(for: clip)) else { return }
+        // The unavailable-item confirmation only authorizes removal of the entry.
+        // A file returned since launch must stay on disk.
+        if unavailableClipIDs.remove(clip.id) == nil {
+            guard moveToTrash(audioURL(for: clip)) else { return }
+        }
         generatedClips.removeAll(where: { $0.id == clip.id })
         saveLibrary()
     }
@@ -528,7 +539,7 @@ final class WorkspaceStore: ObservableObject {
     func saveLibrary() {
         guard libraryReady else { return }
         let snap = LibrarySnapshot(
-            references: references,
+            references: references + unavailableReferences,
             generatedClips: generatedClips,
             selectedReferenceId: selectedReferenceId
         )
@@ -542,7 +553,13 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    private nonisolated func readLibrary() throws -> LibrarySnapshot {
+    private struct OpenedLibrary {
+        var library: LibrarySnapshot
+        var unavailableReferences: [VoiceReference]
+        var unavailableClipIDs: Set<UUID>
+    }
+
+    private nonisolated func readLibrary() throws -> OpenedLibrary {
         let fm = FileManager.default
         if requireEngineSource && !fm.fileExists(atPath: engineScriptURL.path) { throw LibraryError.missingProject }
         var snapshot: LibrarySnapshot
@@ -562,8 +579,16 @@ final class WorkspaceStore: ObservableObject {
                 throw CocoaError(.fileWriteFileExists)
             }
         }
-        snapshot.references.removeAll { !fm.fileExists(atPath: referencesDir.appendingPathComponent($0.audioFilename).path) }
-        snapshot.generatedClips.removeAll { !fm.fileExists(atPath: outputsDir.appendingPathComponent($0.audioFilename).path) }
-        return snapshot
+        // Missing files may be temporary. Preserve their metadata on every save.
+        let missingReferences = snapshot.references.filter {
+            !fm.isReadableFile(atPath: referencesDir.appendingPathComponent($0.audioFilename).path)
+        }
+        let hidden = Set(missingReferences.map(\.id))
+        snapshot.references.removeAll { hidden.contains($0.id) }
+        let missingClips = snapshot.generatedClips.filter {
+            !fm.isReadableFile(atPath: outputsDir.appendingPathComponent($0.audioFilename).path)
+        }
+        return OpenedLibrary(library: snapshot, unavailableReferences: missingReferences,
+                             unavailableClipIDs: Set(missingClips.map(\.id)))
     }
 }

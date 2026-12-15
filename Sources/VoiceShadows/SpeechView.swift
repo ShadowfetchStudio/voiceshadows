@@ -204,9 +204,16 @@ struct ClipsView: View {
             }
         }
         .alert(item: $removal) { clip in
-            Alert(title: Text("Move this clip to Trash?"), message: Text(clip.referenceName),
-                  primaryButton: .destructive(Text("Move to Trash")) { player.stop(); store.deleteClip(clip) },
-                  secondaryButton: .cancel())
+            let missing = store.unavailableClipIDs.contains(clip.id)
+            return Alert(
+                title: Text(missing ? "Remove this clip from the library?" : "Move this clip to Trash?"),
+                message: Text(missing ? "This removes the saved script and settings. Audio files stay in place." : clip.referenceName),
+                primaryButton: .destructive(Text(missing ? "Remove Entry" : "Move to Trash")) {
+                    player.stop()
+                    store.deleteClip(clip)
+                },
+                secondaryButton: .cancel()
+            )
         }
         .alert(item: $reuse) { action in
             let detail = action.includeSettings
@@ -234,13 +241,19 @@ struct ClipsView: View {
 
     private func row(_ clip: GeneratedClip) -> some View {
         let url = store.audioURL(for: clip)
+        let missing = store.unavailableClipIDs.contains(clip.id)
         let playing = player.playingURL == url
         return HStack(spacing: 16) {
             Button(playing ? "Stop" : "Play", systemImage: playing ? "stop.circle.fill" : "play.circle.fill") {
                 player.togglePlay(url: url)
-            }.labelStyle(.iconOnly).font(.largeTitle).buttonStyle(.borderless)
+            }.labelStyle(.iconOnly).font(.largeTitle).buttonStyle(.borderless).disabled(missing)
             VStack(alignment: .leading, spacing: 6) {
                 Text(clip.referenceName).font(.headline)
+                if missing {
+                    Label("Audio unavailable · Script saved", systemImage: "waveform.slash")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .help("Return the WAV to VoiceData/outputs and reopen VoiceShadows to play it.")
+                }
                 Text(clip.scriptText).lineLimit(2).textSelection(.enabled)
                 Text("\(clip.presetLabel)  ·  \(clip.duration, specifier: "%.1f")s  ·  \(clip.createdAt.formatted())")
                     .font(.caption).foregroundStyle(.secondary)
@@ -258,7 +271,7 @@ struct ClipsView: View {
                 .disabled(!available)
                 .help(available ? "Restore voice, script and delivery settings" : "Original voice unavailable. Reuse the script from Clip actions.")
             }
-            Button("Export…") { store.exportClip(clip) }
+            Button("Export…") { store.exportClip(clip) }.disabled(missing)
             Menu("Clip actions", systemImage: "ellipsis.circle") {
                 Button("Reuse Script") {
                     let action = Reuse(clip: clip, includeSettings: false)
@@ -268,7 +281,7 @@ struct ClipsView: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(clip.scriptText, forType: .string)
                 }
-                Button("Show in Finder") { reveal(url) }
+                Button("Show in Finder") { reveal(url) }.disabled(missing)
                 Button("Remove…", role: .destructive) { removal = clip }
             }.menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
         }.padding(.vertical, 12).accessibilityElement(children: .contain)

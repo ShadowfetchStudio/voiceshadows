@@ -27,7 +27,9 @@ Generation runs locally. VoiceShadows stores recordings, transcripts, scripts an
 | Create Speech | ⌘3 | Write a script, compare presets and adjust speed, temperature, sampling and seed. Press ⌘Return to generate. Duration estimates assume 150 words per minute. |
 | Clips | ⌘4 | Search by voice, text or preset. Sort by duration, scrub playback, reuse a script or export a WAV. **Restore** brings back the original voice, script and saved delivery settings. |
 
-Use ⌘I or drag in WAV, MP3, AIFF, M4A or FLAC audio. Switch between System, Light and Dark in the toolbar. Removing a library item moves its audio to Trash and removes its metadata from the library.
+Use ⌘I or drag in WAV, MP3, AIFF, M4A or FLAC audio. Switch between System, Light and Dark in the toolbar. Removing an available library item moves its audio to Trash and removes its metadata from the library.
+
+If a WAV is missing at launch, VoiceShadows keeps the saved information. A missing output still lets you reuse the script or restore its settings when the source voice is available. Removing an unavailable clip deletes only its library entry. For recovery, return the original files with their original names to `VoiceData/references/` or `VoiceData/outputs/` and reopen the app.
 
 ## Getting a closer match
 
