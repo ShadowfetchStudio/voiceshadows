@@ -1,9 +1,36 @@
 #!/bin/bash
 set -euo pipefail
 
+usage() {
+    echo "Usage: $0 [auto|bf16|8bit] [--runtime-dir DIR]" >&2
+    exit 2
+}
+
 runtime_sources=$(cd "$(dirname "$0")" && pwd)
-runtime_dir="$(dirname "$runtime_sources")/.runtime"
-precision="${1:-auto}"
+# A checkout keeps its runtime beside the code. A copy inside an app bundle installs into
+# the per-user folder the app looks in by default.
+case "$runtime_sources" in
+    *.app/Contents/Resources/runtime) runtime_dir="$HOME/Library/Application Support/VoiceShadows/Runtime" ;;
+    *) runtime_dir="$(dirname "$runtime_sources")/.runtime" ;;
+esac
+precision=auto
+while (( $# > 0 )); do
+    case "$1" in
+        auto|bf16|8bit) precision="$1" ;;
+        --runtime-dir)
+            [[ $# -ge 2 && -n "$2" ]] || usage
+            runtime_dir="$2"
+            shift ;;
+        --runtime-dir=*) runtime_dir="${1#--runtime-dir=}" ;;
+        -h|--help) usage ;;
+        *) usage ;;
+    esac
+    shift
+done
+[[ -n "$runtime_dir" ]] || usage
+mkdir -p "$runtime_dir"
+runtime_dir=$(cd "$runtime_dir" && pwd)
+echo "Installing the VoiceShadows voice engine into $runtime_dir"
 
 if [[ $(uname -m) != arm64 ]]; then
     echo "VoiceShadows requires an Apple silicon Mac." >&2
@@ -31,7 +58,7 @@ fi
 case "$precision" in
     bf16) revision=a6eb4f68e4b056f1215157bb696209bc82a6db48 ;;
     8bit) revision=e7dd0585652209fa0d7783659aad4e8a324de11c ;;
-    *) echo "Usage: $0 [auto|bf16|8bit]" >&2; exit 2 ;;
+    *) usage ;;
 esac
 
 model="mlx-community/Qwen3-TTS-12Hz-1.7B-Base-$precision"
@@ -90,4 +117,5 @@ with tempfile.TemporaryDirectory(prefix=".setup-", dir=runtime) as temporary:
     marker.write_text(json.dumps({"model": repo, "precision": precision, "revision": revision}) + "\n")
     os.replace(marker, runtime / "ready.json")
 PYTHON
-echo "VoiceShadows local voice engine is ready."
+echo "VoiceShadows local voice engine is ready in $runtime_dir."
+echo "Return to VoiceShadows and click Check Again."

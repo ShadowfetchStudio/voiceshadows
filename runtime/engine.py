@@ -479,7 +479,7 @@ def load_voice_model(model_path: Path):
 
     metadata = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
     if metadata.get("model_type") != "qwen3_tts" or metadata.get("tts_model_type") != "base":
-        raise ValueError("VoiceShadows requires a Qwen3-TTS Base checkpoint. Run runtime/setup.sh again.")
+        raise ValueError("VoiceShadows requires a Qwen3-TTS Base checkpoint. Run setup again (Help > Set Up Voice Engine).")
 
     # MLX Audio calls AutoTokenizer.from_pretrained. Without this mapping,
     # Transformers falls back to the untyped config before reading tokenizer_config.json.
@@ -492,9 +492,9 @@ def load_voice_model(model_path: Path):
 
     model = load(model_path)
     if model.tokenizer is None:
-        raise ValueError("The text tokenizer could not load. Check the local model and run runtime/setup.sh.")
+        raise ValueError("The text tokenizer could not load. Run setup again (Help > Set Up Voice Engine).")
     if model.speech_tokenizer is None or not model.speech_tokenizer.has_encoder:
-        raise ValueError("The voice model is missing its reference encoder. Run runtime/setup.sh again.")
+        raise ValueError("The voice model is missing its reference encoder. Run setup again (Help > Set Up Voice Engine).")
     return model
 
 
@@ -544,7 +544,7 @@ def synthesize(args) -> None:
     runtime_dir = args.runtime_dir.resolve()
     model_path = runtime_dir / "model"
     if not (runtime_dir / "ready.json").is_file() or not (model_path / "config.json").is_file():
-        raise ValueError("Set up the local voice engine first by running runtime/setup.sh.")
+        raise ValueError("Set up the local voice engine first (Help > Set Up Voice Engine, or run runtime/setup.sh).")
 
     if args.output.resolve() in {
         args.reference.resolve(),
