@@ -164,6 +164,7 @@ struct RecordingTransport: View {
                                takePeakDb: recorder.isRecording ? recorder.peakDb : nil,
                                clipped: recorder.isRecording && recorder.didClip)
                 }
+                .accessibilityElement(children: .contain)
                 Button(action: primaryAction) {
                     Label(recorder.checking ? "End Check" : recorder.isRecording ? "Stop & Save" : "Record",
                           systemImage: recorder.isRecording ? "stop.fill" : "record.circle.fill")
@@ -265,9 +266,8 @@ struct LevelMeter: View {
                 .frame(minWidth: 96, alignment: .trailing)
         }
         .accessibilityRepresentation {
-            Text(Self.accessibilityValue(rmsDb: rmsDb, takePeakDb: takePeakDb, clipped: clipped))
-                .accessibilityLabel("Input level")
-                .accessibilityValue(Self.accessibilityValue(rmsDb: rmsDb, takePeakDb: takePeakDb, clipped: clipped))
+            let value = Self.accessibilityValue(rmsDb: rmsDb, takePeakDb: takePeakDb, clipped: clipped)
+            Text("Input level, \(value)")
         }
     }
 

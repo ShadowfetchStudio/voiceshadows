@@ -240,3 +240,9 @@ Both release service runs passed, with active p95 moving from 123.74 ms amid bui
 The live four-second check returned a nonzero low level. A synthetic single click surrounded by silence fooled the peak-only check. Count 20 ms windows above −36 dBFS RMS and request another check for under 400 ms of activity, preserving clipping and level guidance. Eight targeted tests passed. This is a level heuristic, never a speech detector. The live AX tree showed an unknown meter role. Use a text representation and a single result announcement when checking ends, outside the audio callback.
 
 A generated three-second test signal lost both quiet edges before normalization, retaining 26,874 of 72,000 samples. An adaptive gate referenced to the 95th percentile of 20 ms peaks keeps all 72,000 and still removes surrounding padding. The focused limiter and synthetic edge checks passed. Measure real speech before broadening the threshold.
+
+### 1.8 · Model inspection and native validation
+
+An empty reference encoder and missing weight file both passed the old readiness check. An 8-bit config with a stale bf16 marker displayed the wrong precision. All three assertions failed before the fix and passed after inspecting the linked config and checking file sizes. Setup now builds a quoted command from a segmented precision choice. Seven compact checks passed.
+
+The first meter text merged with the timer and lost its label. Put the label in its accessible text. macOS still groups it with elapsed time but exposes the live value. With VoiceOver enabled the four-second shortcut check spoke one completion message matching the visual peak and advice. VoiceOver can itself feed a microphone over speakers. Recommend headphones. One worker handshake timed out amid concurrent inference. Three focused reruns passed without changing the deadline, followed by the full run. See [the 1.8 review](1.8-REVIEW.md).

@@ -95,6 +95,8 @@ struct EngineSetupView: View {
     let presentedAsSheet: Bool
     @State private var showSetup = false
     @State private var copied = false
+    @State private var precision = StudioLocations.SetupPrecision.auto
+    private var command: String { precision.command(for: store.locations) }
     @State private var checking = false
 
     var body: some View {
@@ -154,7 +156,7 @@ struct EngineSetupView: View {
         }
         .frame(minWidth: presentedAsSheet ? 560 : nil, minHeight: presentedAsSheet ? 560 : nil)
         .task { await store.refreshEngineStatus() }
-        .onChange(of: store.locations.setupCommand) { copied = false }
+        .onChange(of: command) { copied = false }
         .onChange(of: store.engineReady) { _, ready in
             if ready && presentedAsSheet { store.statusBanner = "The voice engine is ready." }
         }
@@ -172,7 +174,14 @@ struct EngineSetupView: View {
         }
         VStack(alignment: .leading, spacing: 8) {
             Text("2. Run this command in Terminal")
-            Text(store.locations.setupCommand)
+            Picker("Model for setup", selection: $precision) {
+                ForEach(StudioLocations.SetupPrecision.allCases, id: \.self) { choice in
+                    Text(choice.rawValue).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityHint("Changes the setup command. The active model stays the same until you run it.")
+            Text(command)
                 .font(.callout.monospaced()).textSelection(.enabled)
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -180,7 +189,7 @@ struct EngineSetupView: View {
             HStack {
                 Button(copied ? "Copied" : "Copy Command", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(store.locations.setupCommand, forType: .string)
+                    copied = NSPasteboard.general.setString(command, forType: .string)
                 }
                 Button("Open Terminal") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
@@ -190,7 +199,7 @@ struct EngineSetupView: View {
         LabeledContent("3. When it finishes") {
             Text("Click Check Again.")
         }
-        Text("Setup chooses the model for your Mac. Add 8bit after the script name to request smaller weights. Run setup again if you move the engine folder.")
+        Text("Automatic selects BF16 with 16 GB of memory or more. Choose 8-bit for smaller weights. Finish any active render before running setup.")
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

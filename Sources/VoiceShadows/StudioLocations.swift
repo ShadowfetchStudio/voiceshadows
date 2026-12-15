@@ -129,6 +129,18 @@ struct StudioLocations: Equatable, Sendable {
     }
 
     /// The Terminal command that installs the engine into `runtimeDir`.
+    enum SetupPrecision: String, CaseIterable {
+        case auto = "Automatic", compact = "8-bit", full = "BF16"
+
+        func command(for locations: StudioLocations) -> String {
+            switch self {
+            case .auto: locations.setupCommand
+            case .compact: locations.setupCommand + " 8bit"
+            case .full: locations.setupCommand + " bf16"
+            }
+        }
+    }
+
     var setupCommand: String {
         "\(Self.shellQuoted(setupScript.path)) --runtime-dir \(Self.shellQuoted(runtimeDir.path))"
     }
@@ -178,14 +190,27 @@ struct EngineInspection: Equatable, Sendable {
         guard fm.isExecutableFile(atPath: runtimeDir.appendingPathComponent("venv/bin/python").path) else {
             return EngineInspection(problem: .missingPython)
         }
-        let readyURL = runtimeDir.appendingPathComponent("ready.json")
-        guard fm.fileExists(atPath: readyURL.path),
-              fm.fileExists(atPath: runtimeDir.appendingPathComponent("model/config.json").path) else {
+        let model = runtimeDir.appendingPathComponent("model").resolvingSymlinksInPath()
+        // Setup swaps the model link before ready.json. Inspect the linked
+        // checkpoint so an interrupted precision change cannot mislabel it.
+        let required = ["model.safetensors", "speech_tokenizer/model.safetensors", "speech_tokenizer/config.json"]
+        for name in required {
+            let file = model.appendingPathComponent(name)
+            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  info.isRegularFile == true, (info.fileSize ?? 0) > 0 else {
+                return EngineInspection(problem: .missingModel)
+            }
+        }
+        guard let marker = try? Data(contentsOf: runtimeDir.appendingPathComponent("ready.json")),
+              (try? JSONSerialization.jsonObject(with: marker)) is [String: Any],
+              let data = try? Data(contentsOf: model.appendingPathComponent("config.json")),
+              let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              config["model_type"] as? String == "qwen3_tts", config["tts_model_type"] as? String == "base" else {
             return EngineInspection(problem: .missingModel)
         }
-        let marker = (try? Data(contentsOf: readyURL))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return EngineInspection(problem: nil, precision: marker?["precision"] as? String)
+        let quantization = (config["quantization"] ?? config["quantization_config"]) as? [String: Any]
+        let bits = quantization?["bits"] as? Int
+        return EngineInspection(problem: nil, precision: bits.map { "\($0)bit" } ?? "bf16")
     }
 }
 

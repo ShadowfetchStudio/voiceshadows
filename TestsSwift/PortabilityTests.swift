@@ -22,7 +22,14 @@ private func makeRuntime(_ runtime: URL, precision: String = "bf16") throws {
     let python = runtime.appendingPathComponent("venv/bin/python")
     try Data("#!/bin/sh\nexit 0\n".utf8).write(to: python)
     try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
-    try Data("{}".utf8).write(to: runtime.appendingPathComponent("models/\(precision)/config.json"))
+    let model = runtime.appendingPathComponent("models/\(precision)")
+    try fm.createDirectory(at: model.appendingPathComponent("speech_tokenizer"), withIntermediateDirectories: true)
+    for name in ["model.safetensors", "speech_tokenizer/model.safetensors", "speech_tokenizer/config.json"] {
+        try Data("{}".utf8).write(to: model.appendingPathComponent(name))
+    }
+    var config: [String: Any] = ["model_type": "qwen3_tts", "tts_model_type": "base"]
+    if precision == "8bit" { config["quantization"] = ["bits": 8] }
+    try JSONSerialization.data(withJSONObject: config).write(to: model.appendingPathComponent("config.json"))
     try fm.createSymbolicLink(atPath: runtime.appendingPathComponent("model").path, withDestinationPath: "models/\(precision)")
     try Data(#"{"precision": "\#(precision)"}"#.utf8).write(to: runtime.appendingPathComponent("ready.json"))
 }
@@ -110,6 +117,9 @@ private func resolve(bundle: URL, buildRoot: String? = nil, env: [String: String
     let locations = StudioLocations.standard(
         support: URL(fileURLWithPath: "/Users/me/Library/Application Support/VoiceShadows"),
         bundleResources: URL(fileURLWithPath: "/Applications/Voice Shadows's.app/Contents/Resources"))
+    #expect(StudioLocations.SetupPrecision.auto.command(for: locations) == locations.setupCommand)
+    #expect(StudioLocations.SetupPrecision.compact.command(for: locations) == locations.setupCommand + " 8bit")
+    #expect(StudioLocations.SetupPrecision.full.command(for: locations) == locations.setupCommand + " bf16")
     #expect(locations.setupCommand ==
         #"'/Applications/Voice Shadows'\''s.app/Contents/Resources/runtime/setup.sh' --runtime-dir '/Users/me/Library/Application Support/VoiceShadows/Runtime'"#)
 }
@@ -199,4 +209,19 @@ private func resolve(bundle: URL, buildRoot: String? = nil, env: [String: String
         #expect(process.terminationStatus == 2, "\(arguments)")
     }
     #expect(try fm.contentsOfDirectory(atPath: base.path).isEmpty)
+}
+
+
+@Test func engineInspectionChecksActualWeightsAndPrecision() throws {
+    let root = try temporaryFolder()
+    defer { try? fm.removeItem(at: root) }
+    try makeRuntime(root, precision: "8bit")
+    let marker = root.appendingPathComponent("ready.json")
+    try Data(#"{"precision":"bf16"}"#.utf8).write(to: marker)
+    func check() -> EngineInspection { .inspect(runtimeDir: root, engineScript: marker) }
+    #expect(check().precision == "8bit")
+    try Data().write(to: root.appendingPathComponent("model/speech_tokenizer/model.safetensors"))
+    #expect(check().problem == .missingModel)
+    try fm.removeItem(at: root.appendingPathComponent("model/model.safetensors"))
+    #expect(!check().ready)
 }
