@@ -1,3 +1,17 @@
+# Crucible Round 2 · branch crucible/2026-12-16-r2 · 2026-12-16
+
+Start with [the Round 2 certification report](CRUCIBLE_2026-12-16_R2.md). Release Quality score: 69 of 80 points scored (Workflow pending, up from 63/80 in Round 1). Readiness is conditional. Branch is not pushed; version remains 1.9.0 build 11; `CRUCIBLE_2026-12-16.md` preserved untouched.
+
+Fixed in Round 2:
+- High-severity `EngineWorker.shutDown()` respawn bug when called before the worker's first event (`R2-D1`)
+- On-device transcription cancellation, 90 s timeout, thread-safe continuation state, inline Cancel button, and `⌘.` shortcut (`R2-D2`)
+- `runtime/engine.py` stdin reader crash on unhashable JSON `id` (`R2-D3`)
+- Sub-8 kHz WAV rejection in `WorkspaceStore.openAudio` (`R2-D4`)
+- Removed unneeded `com.apple.security.cs.allow-unsigned-executable-memory` entitlement (`R2-D5`) and added `--timestamp` to `scripts/build-app.sh` (`R2-D6`)
+- Eliminated per-keystroke allocations in 50k-char script editing via `TextMetrics` (35× faster in Release `-O`)
+
+Next: push `crucible/2026-12-16-r2` to verify hosted CI (`macos-26` + `xcode-27`), Developer ID signing + notarization, and human VoiceOver/hardware/8 GB–16 GB checks.
+
 # VoiceShadows 1.9.0 build 11 · release prep · 2026-12-16
 
 Branch `release/1.9.0`, cut from main 836a7f1, which passed hosted CI on both runners (run 49881429828: Xcode 26.6 with Swift 6.3.3, and Xcode 27.1 with Swift 6.4). Version 1.9.0 build 11. The Unreleased notes became the 1.9.0 changelog section. The README now names the product as a local voice-cloning text-to-speech studio, explains building and running from source, and gives the signing and Gatekeeper caveat. No code changed.
