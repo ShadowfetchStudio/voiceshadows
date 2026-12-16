@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-### VoiceShadows for Mac · 1.9.1 build 13
+### VoiceShadows for Mac · 1.9.1 build 14
 
-Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Background workers now honor cancellation even when the launcher ignores interrupts. See the [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R3.md).
+Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Canceling and immediately restarting transcription keeps the new request active and cancellable. Background workers now honor cancellation even when the launcher ignores interrupts. See the [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R3.md).
 
 ## 1.9.1 — 2026-12-16
 

@@ -1,8 +1,8 @@
 # VoiceShadows learning log
 
-**VoiceShadows 1.9.1 build 13 · source candidate · December 16, 2026.** [Round 3 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+**VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 3 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
 
-Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Background workers now honor cancellation even when the launcher ignores interrupts.
+Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Canceling and immediately restarting transcription keeps the new request active and cancellable. Background workers now honor cancellation even when the launcher ignores interrupts.
 
 Run `./scripts/check.sh` after setup for Swift tests, Python stress tests and the release build. Add `--model` to synthesize a short clip with a synthetic macOS voice and check the resulting PCM data. Both checks run locally. The integration test uses the default macOS speech voice and requires installed model weights.
 

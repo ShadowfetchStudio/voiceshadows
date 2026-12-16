@@ -534,12 +534,14 @@ final class WorkspaceStore: ObservableObject {
                 self.isTranscribing = false
                 self.statusBanner = "Auto-transcription complete. Review and fix any word mismatches for peak cloning accuracy."
             } catch is CancellationError {
-                guard self.isTranscribing else { return }
+                // Explicit cancellation already cleared this task. A new request
+                // can own the busy state by the time slicing or recognition exits.
+                guard !Task.isCancelled, self.isTranscribing else { return }
                 self.transcriptionTask = nil
                 self.isTranscribing = false
                 self.statusBanner = "Transcription cancelled."
             } catch {
-                guard self.isTranscribing else { return }
+                guard !Task.isCancelled, self.isTranscribing else { return }
                 self.transcriptionTask = nil
                 self.isTranscribing = false
                 self.statusBanner = nil

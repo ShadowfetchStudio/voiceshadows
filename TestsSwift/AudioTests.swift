@@ -14,16 +14,25 @@ private final class AtomicFlag: @unchecked Sendable {
     private var flag = false
     var value: Bool { lock.withLock { flag } }
     func set() { lock.withLock { flag = true } }
+    func waitForStart() async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !value && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(value)
+    }
 }
 
 @Test func transcriptionCancellationStopsDriverAndResumesPromptly() async throws {
+    let started = AtomicFlag()
     let driverCancelled = AtomicFlag()
     let task = Task {
         try await OnDeviceTranscriber.run(timeout: .seconds(10)) { _ in
+            started.set()
             return { driverCancelled.set() }
         }
     }
-    try await Task.sleep(for: .milliseconds(30))
+    try await started.waitForStart()
     task.cancel()
     await #expect(throws: CancellationError.self) { _ = try await task.value }
     #expect(driverCancelled.value)
@@ -83,21 +92,38 @@ private final class AtomicFlag: @unchecked Sendable {
                              peakDb: -14, rmsDb: -17, clipped: false, trimStart: 0, trimEnd: 0, createdAt: Date())
     store.references = [ref]
     store.selectedReferenceId = ref.id
+    let started = AtomicFlag()
     let driverCancelled = AtomicFlag()
     store.transcriber = { _ in
         try await OnDeviceTranscriber.run(timeout: .seconds(10)) { _ in
+            started.set()
             return { driverCancelled.set() }
         }
     }
     store.autoTranscribeSelected()
     #expect(store.isTranscribing)
-    try await Task.sleep(for: .milliseconds(30))
+    try await started.waitForStart()
     store.cancelTranscription()
     #expect(!store.isTranscribing)
     #expect(store.statusBanner == "Transcription cancelled.")
     #expect(store.errorBanner == nil)
-    try await Task.sleep(for: .milliseconds(50))
     #expect(driverCancelled.value)
+
+    // Restart in this actor turn, before the first task resumes its catch block.
+    let restarted = AtomicFlag()
+    let secondCancelled = AtomicFlag()
+    store.transcriber = { _ in
+        try await OnDeviceTranscriber.run(timeout: .seconds(10)) { _ in
+            restarted.set()
+            return { secondCancelled.set() }
+        }
+    }
+    store.autoTranscribeSelected()
+    try await restarted.waitForStart()
+    #expect(store.isTranscribing)
+    store.cancelTranscription()
+    #expect(secondCancelled.value)
+    #expect(!store.isTranscribing)
 }
 
 @Test func selectedAudioUsesOnlyRequestedFrames() throws {
