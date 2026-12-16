@@ -52,4 +52,12 @@ New tests, and how each one behaved on the old code:
 - A cache-limit assertion in `tests/worker_test.py`.
 - The opt-in real-model drivers `tests/warm_endurance.py` and `tests/warm_stress.py`.
 
-The Crucible report lists the endurance and sanitizer results: [CRUCIBLE_2026-12-16](CRUCIBLE_2026-12-16.md).
+Sanitizers on the final code:
+
+- Thread Sanitizer over 51 concurrency tests (worker, lifecycle, framing, drafts, capture, device news, imports): all passed with 0 reports.
+- Address Sanitizer over the full suite: 123 passed with 0 reports.
+
+Real-model endurance on the final engine (bf16), each run passing ALL ENDURANCE CHECKS:
+
+- 30 minutes: 434 renders, byte-identical per seed.
+- 1 hour: see [CRUCIBLE_2026-12-16](CRUCIBLE_2026-12-16.md#endurance-results).

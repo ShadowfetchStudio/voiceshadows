@@ -117,3 +117,17 @@ Every take was byte-identical (sha 82370b3aa57f). MLX's own active peak was 7.7 
 | 2,997 characters, 12 parts, 160.5 s audio | 218.2 s (RTF 1.36), peak 15,614 MB | 184.1 s (RTF 1.15), peak 8,496 MB |
 
 Peak memory does not grow with script length (parts are rendered one at a time). The 50,000-character cancel answered in 0.09 s on both. A fresh worker after a kill rendered in 16.9 s and 17.8 s including the model load.
+
+**Warm endurance on the final engine, bf16** (30 minutes, 12:34–13:04, load 24.5 falling to 9.3): 434 renders.
+
+| Measure | Result |
+| --- | --- |
+| First render, including the load | 17.56 s |
+| Warm median | 3.76 s (3.84 s first half, 3.62 s second half) |
+| Warm p95 | 5.03 s |
+| CPU per warm render | 2.20 s |
+| Peak during a warm render | median 7,002 MB, max 8,631 MB (old engine: 9,955 and 10,105 MB) |
+| Settled footprint | 4,591–4,623 MB, slope +2.0 MB/h |
+| Idle at end | 4,621 MB |
+
+Every seeded take was byte-identical.

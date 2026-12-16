@@ -1,6 +1,6 @@
 # Crucible · branch crucible/2026-12-16 · 2026-12-16
 
-Start with [the certification report](CRUCIBLE_2026-12-16.md). Release Quality score: 62 of the 80 points scored (Workflow pending). Readiness is conditional. The branch is not pushed. Version unchanged.
+Start with [the certification report](CRUCIBLE_2026-12-16.md). Release Quality score: 63 of the 80 points scored (Workflow pending). Readiness is conditional. The branch is not pushed. Version unchanged.
 
 Fixed:
 - an import crash on undecodable WAVs
