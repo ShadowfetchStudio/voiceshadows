@@ -58,7 +58,11 @@ if [[ "$identity" == "-" ]]; then
     echo "No Apple Development signing identity available. Using an ad-hoc signature." >&2
 fi
 
-codesign --force --options runtime --sign "$identity" --entitlements Resources/VoiceShadows.entitlements "$app"
+sign_args=(--force --options runtime --sign "$identity" --entitlements Resources/VoiceShadows.entitlements)
+if [[ "$identity" != "-" ]]; then
+    sign_args+=(--timestamp)
+fi
+codesign "${sign_args[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
 if [[ -e "$output/VoiceShadows.app" ]]; then mv "$output/VoiceShadows.app" "$previous"; fi
