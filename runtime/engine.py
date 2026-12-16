@@ -582,6 +582,23 @@ def describe_error(error: BaseException, output: Path | None = None) -> str:
     return message
 
 
+# MLX keeps freed buffers for reuse, by default up to about the machine's whole memory (23 GB on a
+# 24 GB Mac). During one bf16 render of a full 300-character part that cache took the process
+# footprint from 4.6 GB to 15.2 GB. A 1 GB cache kept the peak at 8.5 GB with byte-identical takes
+# and no slower renders (see docs/LEARNING.md). release_memory() still empties it after each render.
+BUFFER_CACHE_BYTES = 1024 * 2**20
+
+
+def limit_buffer_cache() -> None:
+    try:
+        import mlx.core as mx
+    except ImportError:
+        return
+    limit = getattr(mx, "set_cache_limit", None) or getattr(getattr(mx, "metal", None), "set_cache_limit", None)
+    if limit:
+        limit(BUFFER_CACHE_BYTES)
+
+
 def release_memory() -> None:
     """Return MLX's cached buffers to the system between renders. Weights stay loaded."""
     gc.collect()
@@ -620,6 +637,7 @@ class ModelCache:
     def get(self, runtime_dir: Path, seed=None, announce=None):
         import mlx.core as mx
 
+        limit_buffer_cache()
         identity = self.identify(runtime_dir)
         if self.model is not None and identity == self.identity:
             if seed is not None:

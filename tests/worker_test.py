@@ -246,6 +246,8 @@ def test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds():
         cold = engine.ModelCache(loader)
         cold.get(runtime, seed=124)
         one_shot = sample()
+        # The buffer cache is bounded before the model loads (it otherwise grows to nearly all memory).
+        assert mx.set_cache_limit(engine.BUFFER_CACHE_BYTES) == engine.BUFFER_CACHE_BYTES
         assert cold.loads == 1 and cold.draws == 5
         assert cold.get(runtime, seed=124) is cold.model
         assert sample() == one_shot, "A warm seeded render must match a freshly loaded one"
@@ -256,7 +258,7 @@ def test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds():
         os.utime(runtime / "ready.json", ns=(1, 1))
         cold.get(runtime)
         assert cold.loads == 3
-    print("[PASS] Model cache reloads after setup changes and replays load draws for seeds")
+    print("[PASS] Model cache reloads after setup changes, replays load draws for seeds and bounds MLX's buffer cache")
 
 
 if __name__ == "__main__":

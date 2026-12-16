@@ -7,6 +7,7 @@
 - Run the tests, the Python checks that need no model and a warnings-as-errors build in GitHub Actions, on both Xcode 26 (`macos-26`) and Xcode 27 (`xcode-27`). The package now compiles the same way with Swift 6.3 and 6.4. Polling test deadlines allow 30 seconds on slow machines.
 - Turn away audio that opens but can’t be decoded. Importing a WAV with 64-bit integer samples or thousands of channels used to quit the app, and a WAV with a zero sample rate imported with an infinite length that then stopped every library save.
 - Finish a render as soon as the engine exits, even if a process it started still holds its output. Before, the render and Cancel waited for that process; with the model kept loaded, a crash went unnoticed the same way. One-shot renders no longer block threads of the shared Swift concurrency pool.
+- Halve the voice engine’s peak memory while it renders. MLX kept freed buffers for reuse up to nearly all of the Mac’s memory: one bf16 render of a full-length part took the engine from 4.6 GB to 15.2 GB. With a 1 GB buffer cache the peak was 8.5 GB, takes stayed byte-identical and renders were no slower.
 - Say when a render failed because the disk holding the take is full. libsndfile reported it only as “System error.”
 - Keep a draft this version can’t read, damaged or saved by a newer VoiceShadows, as `CreateSpeechDraft-unreadable.json` instead of overwriting it.
 
