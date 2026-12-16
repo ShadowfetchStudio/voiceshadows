@@ -132,3 +132,20 @@ import Testing
     #expect(reopened.restore(saved) == nil)
     #expect(reopened.selectedReferenceId == source.id)
 }
+
+@Test func textMetricsMatchStandardCounts() {
+    let samples = [
+        "",
+        "   \n\t\r  ",
+        "Hello",
+        "  Hello,\tworld!\nNext\u{00A0}line\u{2003}here.  ",
+        "Emoji 🎙️ voice—clone café",
+        String(repeating: "word ", count: 10_000),
+    ]
+    for sample in samples {
+        let m = TextMetrics.measure(sample)
+        #expect(m.words == sample.split(whereSeparator: \.isWhitespace).count, "words mismatch for \(sample.prefix(30))")
+        #expect(m.scalars == sample.unicodeScalars.count)
+        #expect(m.trimmedScalars == sample.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)
+    }
+}

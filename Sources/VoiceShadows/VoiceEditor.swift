@@ -154,7 +154,7 @@ struct VoiceEditor: View {
                                     .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
-                    Text("\(voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count) / 2,500 characters")
+                    Text("\(TextMetrics.measure(voice.transcript).trimmedScalars) / 2,500 characters")
                         .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }.panel()
                 HStack {

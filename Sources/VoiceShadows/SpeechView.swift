@@ -66,11 +66,11 @@ struct SpeechView: View {
                                     }
                                 }
                             Divider()
-                            let words = session.script.split(whereSeparator: \.isWhitespace).count
+                            let metrics = TextMetrics.measure(session.script)
                             HStack {
-                                Text("\(words) \(words == 1 ? "word" : "words")   ·   \(session.script.unicodeScalars.count) / 50,000 characters")
+                                Text("\(metrics.words) \(metrics.words == 1 ? "word" : "words")   ·   \(metrics.scalars) / 50,000 characters")
                                 Spacer()
-                                Text(Self.durationEstimate(words: words, speed: session.settings.speed))
+                                Text(Self.durationEstimate(words: metrics.words, speed: session.settings.speed))
                                     .help("Estimated at 150 words per minute before speed adjustment")
                             }.foregroundStyle(.secondary).font(.callout).monospacedDigit()
                         }.panel()

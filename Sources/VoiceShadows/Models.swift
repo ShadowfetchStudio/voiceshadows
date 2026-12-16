@@ -197,6 +197,37 @@ struct AudioInputDevice: Identifiable, Hashable {
     let name: String
 }
 
+/// Single-pass, zero-allocation word and scalar counts for scripts and transcripts.
+struct TextMetrics: Equatable, Sendable {
+    var words: Int
+    var scalars: Int
+    var trimmedScalars: Int
+
+    static func measure(_ text: String) -> TextMetrics {
+        var words = 0
+        var inWord = false
+        var scalars = 0
+        var firstNonWS: Int?
+        var lastNonWS = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            let isWS = v < 128
+                ? (v == 32 || (v >= 9 && v <= 13))
+                : scalar.properties.isWhitespace
+            if isWS {
+                inWord = false
+            } else {
+                if !inWord { words += 1; inWord = true }
+                if firstNonWS == nil { firstNonWS = scalars }
+                lastNonWS = scalars
+            }
+            scalars += 1
+        }
+        let trimmed = firstNonWS.map { lastNonWS - $0 + 1 } ?? 0
+        return TextMetrics(words: words, scalars: scalars, trimmedScalars: trimmed)
+    }
+}
+
 extension VoiceReference {
     var segmentEnd: Double { trimEnd == 0 ? duration : min(trimEnd, duration) }
 
@@ -217,7 +248,7 @@ extension VoiceReference {
             return "Signal too quiet. Run Check Mic and record again, or import a clearer recording."
         }
         if !hasTranscript { return "Add a transcript for the selected audio." }
-        if transcript.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > 2500 {
+        if TextMetrics.measure(transcript).trimmedScalars > 2500 {
             return "Shorten the transcript to 2,500 characters."
         }
         return nil
@@ -245,9 +276,9 @@ extension SynthesisSettings {
         guard (0.85...1.15).contains(speed), (0.35...0.95).contains(temperature),
               (0.5...1).contains(topP), (1...Self.penaltyRange.upperBound).contains(repetitionPenalty)
         else { return "Delivery settings are out of range. Reset the controls." }
-        let text = script.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return "Enter a script to generate speech." }
-        if text.unicodeScalars.count > 50000 { return "Shorten the script to 50,000 characters." }
+        let trimmedCount = TextMetrics.measure(script).trimmedScalars
+        if trimmedCount == 0 { return "Enter a script to generate speech." }
+        if trimmedCount > 50000 { return "Shorten the script to 50,000 characters." }
         let seed = seedText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !seed.isEmpty && UInt32(seed) == nil { return "Use a seed from 0 to 4,294,967,295 or leave it blank." }
         return nil

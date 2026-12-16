@@ -61,7 +61,7 @@ struct RecordingView: View {
                         Text(session.useCustomPassage && !recorder.busy ? "Your passage" : "Read aloud")
                             .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        Text("\(session.recordingText.split(whereSeparator: \.isWhitespace).count) words")
+                        Text("\(TextMetrics.measure(session.recordingText).words) words")
                         if !session.useCustomPassage { Text("·  About \(session.passage.estimatedSeconds) s") }
                     }.monospacedDigit()
                     if session.useCustomPassage && !recorder.busy {
