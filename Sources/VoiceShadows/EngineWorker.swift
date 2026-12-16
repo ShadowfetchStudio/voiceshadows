@@ -305,11 +305,12 @@ final class EngineWorker {
 
         // Long-lived blocking reads get their own threads rather than holding two threads of the
         // shared concurrency pool for as long as the model stays loaded. The main queue is FIFO,
-        // so events arrive in order and the exit follows the last event.
+        // so events arrive in order and the exit follows the last event read before it.
         let events = output.fileHandleForReading, diagnostics = errors.fileHandleForReading
         let drain = Thread { started.diagnostics.drain(diagnostics) }
         drain.name = "VoiceShadows engine diagnostics"
         drain.start()
+        let eventsEnded = DispatchSemaphore(value: 0)
         let reader = Thread { [weak self] in
             var framer = LineFramer()
             while true {
@@ -320,15 +321,22 @@ final class EngineWorker {
                 }
                 if bytes.isEmpty { break }
             }
+            eventsEnded.signal()
+        }
+        reader.name = "VoiceShadows engine events"
+        reader.start()
+        // The exit is watched apart from the streams. A process the engine started can inherit
+        // both and keep them open after the engine itself has gone, so read what the engine wrote
+        // before it exited, but never wait long for the end of either stream.
+        let waiter = Thread { [weak self] in
             started.process.waitUntilExit()
-            // Collect the last diagnostics, but never wait long: a child process of the engine can
-            // inherit the stream and keep it open after the engine itself has gone.
+            _ = eventsEnded.wait(timeout: .now() + 2)
             started.diagnostics.waitForEnd(timeout: .now() + 0.25)
             let status = started.process.terminationStatus
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.exited(started, status: status) } }
         }
-        reader.name = "VoiceShadows engine events"
-        reader.start()
+        waiter.name = "VoiceShadows engine exit"
+        waiter.start()
         return started
     }
 

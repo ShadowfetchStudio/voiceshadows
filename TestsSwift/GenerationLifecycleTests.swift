@@ -312,3 +312,38 @@ while True:
     try await fixture.wait { !store.isGenerating }
     try fixture.checkNoClip()
 }
+
+/// An engine that leaves a background process behind, one that inherited its output and
+/// diagnostics, still finishes the render as soon as the engine itself exits. A late event from
+/// that leftover process can't change the finished take's status.
+@MainActor @Test func oneShotRenderFinishesWhenALeftoverProcessHoldsTheEngineOutput() async throws {
+    let fixture = try await GenerationFixture(warm: false, worker: """
+        cp "$reference" "$output"
+        (sleep 1; echo '{"type":"progress","message":"Late"}'; echo late >&2; sleep 20) &
+        echo $! > "$reference.leftover"
+        """)
+    let leftover = fixture.source.appendingPathExtension("leftover")
+    defer {
+        if let text = try? String(contentsOf: leftover, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            // Stop the subshell's sleep, then the subshell.
+            let pkill = Process()
+            pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            pkill.arguments = ["-KILL", "-P", "\(pid)"]
+            try? pkill.run()
+            pkill.waitUntilExit()
+            kill(pid, SIGKILL)
+        }
+        fixture.cleanUp()
+    }
+    let store = fixture.store
+    let started = ContinuousClock.now
+    fixture.start()
+    try await fixture.wait(until: { !store.isGenerating }, limit: .seconds(10))
+    let elapsed = ContinuousClock.now - started
+    #expect(elapsed < .seconds(5), "The render waited for the leftover process: \(elapsed)")
+    #expect(store.generatedClips.count == 1)
+    #expect(store.generationMessage == "Done")
+    try await Task.sleep(for: .milliseconds(1500))
+    #expect(store.generationMessage == "Done", "A late event changed the finished render")
+    #expect(store.errorBanner == nil)
+}

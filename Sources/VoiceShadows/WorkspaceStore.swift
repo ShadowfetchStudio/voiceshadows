@@ -785,17 +785,16 @@ final class WorkspaceStore: ObservableObject {
                     self.activeProcess = process
                     if self.cancellationRequested { self.stopWorker(process) }
                 }
-                // Drain both pipes concurrently so verbose model logs cannot stall generation.
-                let diagnostics = Task.detached { Self.diagnosticTail(launched.diagnostics) }
-                let lastError = await self.readEngineEvents(launched.output)
-                process.waitUntilExit()
-                let errText = await diagnostics.value
+                let finished = await Self.follow(process, output: launched.output, diagnostics: launched.diagnostics) { event in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self.applyProgress(event, from: process) } }
+                }
                 try? FileManager.default.removeItem(at: tempDir)
 
                 let exitCode = process.terminationStatus
-                let analysis = exitCode == 0 && lastError == nil && Self.isAvailableAudio(outputURL)
+                let analysis = exitCode == 0 && finished.lastError == nil && Self.isAvailableAudio(outputURL)
                     ? try? Self.analyzeWAV(at: outputURL) : nil
-                await self.conclude(job, exitCode: exitCode, lastError: lastError, diagnostics: errText, analysis: analysis)
+                await self.conclude(job, exitCode: exitCode, lastError: finished.lastError,
+                                    diagnostics: finished.diagnostics, analysis: analysis)
             } catch {
                 try? FileManager.default.removeItem(at: tempDir)
                 await self.concludeLaunchFailure(error)
@@ -866,33 +865,56 @@ final class WorkspaceStore: ObservableObject {
         bannerAction = .showInFinder(job.output)
     }
 
-    private nonisolated static func diagnosticTail(_ pipe: Pipe) -> String {
-        var tail = Data()
-        while true {
-            let bytes = pipe.fileHandleForReading.availableData
-            if bytes.isEmpty { break }
-            tail.append(bytes)
-            tail = tail.suffix(4096)
+    /// Follows a one-shot engine until it exits and returns its last error and diagnostics.
+    ///
+    /// Like the warm worker, the blocking pipe reads and the exit wait run on threads of their own,
+    /// never on the shared concurrency pool, which they could otherwise hold for a whole render.
+    /// Both streams are drained at once so verbose model logs can't stall generation. Once the
+    /// engine exits, its output gets a short grace to finish: a process the engine left behind
+    /// can inherit both streams and keep them open long after.
+    private nonisolated static func follow(_ process: Process, output: Pipe, diagnostics: Pipe,
+                                           onProgress: @escaping @Sendable (EngineEvent) -> Void) async
+        -> (lastError: String?, diagnostics: String) {
+        let tail = DiagnosticTail()
+        let events = OneShotEvents()
+        let errors = diagnostics.fileHandleForReading, stream = output.fileHandleForReading
+        let drain = Thread { tail.drain(errors) }
+        drain.name = "VoiceShadows engine diagnostics"
+        drain.start()
+        let reader = Thread {
+            var framer = LineFramer()
+            while true {
+                let bytes = stream.availableData
+                for line in framer.feed(bytes) {
+                    guard let event = EngineEvent(line: line) else { continue }
+                    if event.type == "error" {
+                        events.record(error: event.message ?? "The voice engine reported an error.")
+                    } else if event.type == "progress" {
+                        onProgress(event)
+                    }
+                }
+                if bytes.isEmpty { break }
+            }
+            events.finish()
         }
-        return String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        reader.name = "VoiceShadows engine events"
+        reader.start()
+        return await withCheckedContinuation { continuation in
+            let waiter = Thread {
+                process.waitUntilExit()
+                events.waitForEnd(timeout: .now() + 2)
+                tail.waitForEnd(timeout: .now() + 0.25)
+                continuation.resume(returning: (events.lastError, tail.text))
+            }
+            waiter.name = "VoiceShadows engine exit"
+            waiter.start()
+        }
     }
 
-    /// Consume newline-delimited JSON events until EOF. Returns the last error message.
-    private nonisolated func readEngineEvents(_ pipe: Pipe) async -> String? {
-        var framer = LineFramer()
-        var lastError: String?
-        while true {
-            let bytes = pipe.fileHandleForReading.availableData
-            for line in framer.feed(bytes) {
-                guard let event = EngineEvent(line: line) else { continue }
-                if event.type == "error" {
-                    lastError = event.message ?? "The voice engine reported an error."
-                } else if event.type == "progress" {
-                    await MainActor.run { self.applyProgress(event) }
-                }
-            }
-            if bytes.isEmpty { return lastError }
-        }
+    /// A one-shot engine's progress counts only while its render is the one in progress.
+    private func applyProgress(_ event: EngineEvent, from process: Process) {
+        guard activeProcess === process else { return }
+        applyProgress(event)
     }
 
     private func applyProgress(_ event: EngineEvent) {
@@ -1176,4 +1198,19 @@ final class WorkspaceStore: ObservableObject {
         return OpenedLibrary(library: snapshot, unavailableReferences: missingReferences,
                              unavailableClipIDs: Set(missingClips.map(\.id)))
     }
+}
+
+/// The error a one-shot engine reported, and when its event stream ended.
+private final class OneShotEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var error: String?
+    private let ended = DispatchSemaphore(value: 0)
+
+    var lastError: String? { lock.withLock { error } }
+
+    func record(error message: String) { lock.withLock { error = message } }
+
+    func finish() { ended.signal() }
+
+    func waitForEnd(timeout: DispatchTime) { _ = ended.wait(timeout: timeout) }
 }

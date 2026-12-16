@@ -144,3 +144,30 @@ def answer(ident, status):
     try await fixture.wait { !store.isGenerating }
     #expect(store.generatedClips.count == 1, "\(store.errorBanner ?? "")")
 }
+
+/// An engine that dies mid-render after starting a process that inherited its output and
+/// diagnostics. The render must end with the crash, not when that leftover process exits.
+@MainActor @Test(arguments: [false, true]) func engineThatDiesLeavingAProcessOnItsOutputStillEnds(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: "exit 1")
+    let leftover = fixture.source.appendingPathExtension("leftover")
+    defer {
+        if let text = try? String(contentsOf: leftover, encoding: .utf8), let pid = Int32(text) { kill(pid, SIGKILL) }
+        fixture.cleanUp()
+    }
+    try installEngine(fixture, #"""
+    import subprocess
+    for message in requests():
+        child = subprocess.Popen(["/bin/sleep", "20"])
+        with open(message["reference"] + ".leftover", "w") as note:
+            note.write(str(child.pid))
+        event(type="progress", id=message["id"], completed=1, total=4, message="Working")
+        os._exit(1)
+    """#)
+    let started = ContinuousClock.now
+    fixture.start()
+    try await fixture.wait(until: { !fixture.store.isGenerating }, limit: .seconds(15))
+    let elapsed = ContinuousClock.now - started
+    #expect(elapsed < .seconds(6), "The render waited for the leftover process: \(elapsed)")
+    #expect(fixture.store.errorBanner != nil)
+    #expect(fixture.store.generatedClips.isEmpty)
+}
