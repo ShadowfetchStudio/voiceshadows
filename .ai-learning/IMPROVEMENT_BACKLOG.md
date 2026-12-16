@@ -7,6 +7,9 @@
 5. Measure per-chunk timing across both model sizes before tuning the 90-second guidance. Exercise quit during blocked inference.
 6. Test Next Take with natural pauses and varied speeds. Check whether users need phrase alignment beyond proportional position.
 7. Developer ID signing, notarization and a third-party license notice file.
-8. Watch the first GitHub Actions run (KNOWN_ISSUES 7) and pin the runner image or toolchain if needed.
-9. On an 8 GB Mac, observe the warm worker under real memory pressure and decide whether the default idle timeout should depend on memory size. Try cancel during bf16 model loading.
+8. Push `crucible/2026-12-16` and watch both CI jobs (`macos-26`, `xcode-27`). The Swift 6.3 compile failure is fixed but unverified on a hosted runner (KNOWN_ISSUES 7). Pin the runner image or toolchain if needed.
+9. On an 8 GB Mac, observe the warm worker under real memory pressure and decide whether the default idle timeout should depend on memory size. Measure bf16 and 8-bit render peaks there with the 1 GB buffer-cache limit (8.5 GB peak on a 24 GB Mac). Cancel during the bf16 weight load takes about 19 s in the engine; consider making the load interruptible.
 10. Run the ShadowCode product review for the first batch (workflow, reliability and performance evidence is in PERFORMANCE_BASELINE and docs/LEARNING.md; all scores pending).
+11. Add cancel and a timeout to on-device transcription (KNOWN_ISSUES 9) and a minimum reference sample rate (KNOWN_ISSUES 10).
+12. Try removing `com.apple.security.cs.allow-unsigned-executable-memory` with a signed-app render check (KNOWN_ISSUES 6).
+13. Run the 4 h and 8 h warm endurance (`tests/warm_endurance.py --minutes 240` and `--minutes 480`) on an otherwise idle Mac.

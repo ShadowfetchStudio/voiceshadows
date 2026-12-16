@@ -82,3 +82,38 @@ Opt-in `renderTimingOneShotVersusWarm` (EngineIntegrationTests): one short line 
 - Memory held by an idle warm worker (`footprint`): 3,238 MB with 8-bit and 4,613 MB with bf16, unchanged after a second render. Before loading: 10–12 MB.
 - The model loads on the first Generate only, not when Create Speech opens, so this memory is held only after a render and for at most five idle minutes. "Warm #1" above includes that load.
 - Real in-process cancel (8-bit, six-sentence script, 1.5 s into part 1) answered in 0.45 s.
+
+## Crucible · 2026-12-16 (baseline 4df5bc1, final 0afa3a1)
+
+This Mac: Apple silicon, 24 GB, macOS 27.2.1, Swift 6.4.4. Several other agents were building and running models throughout: load average 15–60, recorded beside each run in the Crucible report. Treat times as noisy; memory figures are stable across runs.
+
+**Launch** (repo method: release build, test bundle ID, ad hoc signature, empty project, isolated home, `VOICESHADOWS_LAUNCH_TRACE`; four launches each, interleaved baseline then final, load 24–34):
+
+| Build | First window (ms) | Library open (ms) | Idle CPU 10 s after | RSS (MB) | Footprint (MB) |
+| --- | --- | --- | --- | --- | --- |
+| 4df5bc1 | 1284 / 718 / 912 / 532 | 1343 / 773 / 970 / 565 | 0.0 % | 82 / 75 / 78 / 79 | 26–27 |
+| 0afa3a1 | 539 / 509 / 509 / 519 | 569 / 548 / 541 / 548 | 0.0 % | 45 / 27 / 63 / 71 | 27 |
+
+No launch-path code changed. The final build ran second in each pair, so the faster medians (514 vs 815 ms window) are an order and cache effect, not an improvement. Read it as no regression.
+
+**Warm renders, bf16** (`tests/warm_endurance.py`, three seeded short scripts of 1.7–3.2 s audio, 100 renders, 4df5bc1 engine, load 22–26): first render 15.7 s including the load, warm median 3.85 s (first half 3.71 s, second half 4.07 s), p95 5.74 s, CPU 2.26 s per render. Settled footprint 4,575–4,621 MB, slope −213 MB/h. Peak during a warm render: median 9,955 MB, max 10,105 MB. All 100 takes byte-identical per seed.
+
+**Render peak memory** (bf16, one 295-character part, one warm process alternating MLX buffer-cache limits, three rounds, load 21–54):
+
+| Cache limit | Median render | Peak footprint | Settled after `clear_cache` |
+| --- | --- | --- | --- |
+| Default (23,347 MB here) | 18.36 s | 15,213 MB | 4,593–4,615 MB |
+| 0 | 17.48 s | 7,738–7,911 MB | 4,618–4,621 MB |
+| 1 GB (now the engine's) | 16.48 s | 8,375–8,595 MB | 4,620–4,621 MB |
+
+Every take was byte-identical (sha 82370b3aa57f). MLX's own active peak was 7.7 GB in all three; the difference was buffer cache.
+
+**Long scripts, warm worker, bf16** (`tests/warm_stress.py`):
+
+| Script | 4df5bc1 (default cache, load 15–24) | 0afa3a1 (1 GB cache, load 15–30) |
+| --- | --- | --- |
+| 299 characters, 1 part, 16.5 s audio | 51.5 s incl. load, peak 16,387 MB | 30.1 s incl. load, peak 8,745 MB |
+| 1,500 characters, 7 parts, 83.7 s audio | 112.7 s (RTF 1.35), peak 15,438 MB | 94.4 s (RTF 1.13), peak 8,833 MB |
+| 2,997 characters, 12 parts, 160.5 s audio | 218.2 s (RTF 1.36), peak 15,614 MB | 184.1 s (RTF 1.15), peak 8,496 MB |
+
+Peak memory does not grow with script length (parts are rendered one at a time). The 50,000-character cancel answered in 0.09 s on both. A fresh worker after a kill rendered in 16.9 s and 17.8 s including the model load.

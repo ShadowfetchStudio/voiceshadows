@@ -28,3 +28,28 @@ Baseline 0092230: 95 Swift tests passed (2 opt-in skipped), 0 warnings. After (c
 New: `EngineWorkerTests.swift` (11), `DraftAutosaveTests.swift` (6), `tests/worker_test.py` (7). The ten GenerationLifecycle tests now run in both one-shot and warm modes through a fake engine that speaks the protocol. Python checks also passed with MLX, mlx-audio and transformers imports blocked, as on CI. The first worker test run failed twice on a 2 s wait for stderr EOF that an orphaned child held open; process exit now waits at most 0.25 s for final diagnostics.
 
 After removing prewarm (c0b3ea3): the first full run had one failure, `progressWaitsForValidation(warm: false)` (the one-shot path). It stayed at "Checking the generated audio…" for the full 30 s, although the fake engine exits within 3 s. The next full run passed 113 tests, and six focused runs of the 20 generation and worker tests passed. Not reproduced. It may be the same intermittent one-shot timeout noted in 1.8.
+
+## Crucible · 2026-12-16 · branch crucible/2026-12-16
+
+Baseline 4df5bc1: `scripts/check.sh` passed 113 Swift tests (about 35 s), 20 stress and 7 worker checks, and a release build with warnings as errors (0 warnings). Sixteen full `--no-parallel` runs under the heavy lock gave 15 passes. The failure was run 14, at load 25: `generationLifecycleRejectsUnusableSuccess(warm: false)`, timing out at "Starting the voice engine…" (KNOWN_ISSUES 8). Sixty targeted, instrumented runs of the generation and worker tests didn't reproduce it.
+
+Final 0afa3a1: `scripts/check.sh` passed 123 Swift tests in 54.2 s (4 opt-in skipped), 21 stress checks, 7 worker checks and the release build with `-warnings-as-errors`, with 0 warnings. With the 26.5 SDK, the sources compile with warnings as errors and the tests type-check, with 0 warnings. That stands in for CI's Xcode 26 job, which hasn't run on the branch. The bf16 model smoke passed (1.478 s).
+
+Thirty full runs at 7143bf8, which has the exit-watching change, at load 15–60: 29 passed and none hung. The one failure was the Clips snapshot transition, fixed in f3327a5. At the baseline rate of 1 in 16, 30 clean runs would still happen about 14 % of the time, so KNOWN_ISSUES 8 is mitigated but not proven fixed.
+
+New tests, and how each one behaved on the old code:
+
+- `EngineFramingTests.swift`:
+  - garbled output
+  - a 150,000-event flood (worst main-actor gap 10.9 ms warm, 28.7 ms one-shot)
+  - a lost cancel answer
+  - an engine that dies while a leftover process holds its output. The warm case timed out on the old code.
+- `ImportFuzzTests.swift`: four header cases, plus an opt-in folder fuzzer that ran over 50 generated files. The old code crashed on a 64-bit integer WAV.
+- `oneShotRenderFinishesWhenALeftoverProcessHoldsTheEngineOutput`: failed on the old code.
+- `unreadableDraftIsSetAsideNotReplaced` (2 cases) and `autosaveRecoversWhenTheFolderBecomesWritableAgain`.
+- `burstsOfDeviceNewsEndTheTakeOnceAndSpareTheNextOne`: a guard that passed before and after.
+- `test_full_disk_is_named`.
+- A cache-limit assertion in `tests/worker_test.py`.
+- The opt-in real-model drivers `tests/warm_endurance.py` and `tests/warm_stress.py`.
+
+The Crucible report lists the endurance and sanitizer results: [CRUCIBLE_2026-12-16](CRUCIBLE_2026-12-16.md).

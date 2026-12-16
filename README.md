@@ -67,7 +67,7 @@ To install the engine for a portable copy by hand:
 
 **During generation.** Start the next script while a take renders. If the words have changed, the completed take goes to Clips and you stay in the editor. After 90 seconds without a progress update you can wait or cancel. Loading a model or rendering a long passage can take time. The first render loads the model; later renders reuse it (see **Voice engine memory** below). Cancel first asks the engine to stop and gives it two seconds before forcing the worker to exit. The app checks for a non-silent mono 48 kHz result before adding a take.
 
-**Voice engine memory.** VoiceShadows keeps the voice model loaded in a background engine between renders, so only the first render waits for it to load. The model loads only when you press Generate, never just because Create Speech is open. The loaded engine uses about 3.2 GB with 8-bit weights and 4.6 GB with bf16 on this Mac. It unloads after five minutes without a render, when macOS reports memory pressure, when you change the engine folder or its model, and at quit. If the engine stops unexpectedly, the next Generate starts a new one. To load the model for every render instead, turn off **Settings → Voice Engine → Keep voice model loaded between renders**.
+**Voice engine memory.** VoiceShadows keeps the voice model loaded in a background engine between renders, so only the first render waits for it to load. The model loads only when you press Generate, never just because Create Speech is open. The loaded engine uses about 3.2 GB with 8-bit weights and 4.6 GB with bf16 on this Mac, and a bf16 render briefly peaked at about 8.5 GB. It unloads after five minutes without a render, when macOS reports memory pressure, when you change the engine folder or its model, and at quit. If the engine stops unexpectedly, the next Generate starts a new one. To load the model for every render instead, turn off **Settings → Voice Engine → Keep voice model loaded between renders**.
 
 **Compare readings.** Generate the same script more than once, select one version in Clips and choose **Next Take** (⇧⌘]). The control appears when at least two matching takes are available in the current search. It cycles in library order even when sorted by duration. It starts playback from idle, keeps a paused take paused and transfers your relative position between recordings. Different pauses or phrasing may move a word. The highlighted take is the one you export.
 
@@ -131,12 +131,21 @@ The signed build remembers its checkout unless built with `--portable`. The foll
 | `VOICESHADOWS_TEST_RUNTIME` | Enable real local synthesis in the portable Swift integration test |
 | `VOICESHADOWS_COMPACT=1` | Exercise 820 × 560 snapshots with a long voice name and 40 pt passage |
 | `VOICESHADOWS_SOAK_SECONDS` | Run the synthetic endurance test for 1–3,600 seconds with an explicit scratch TMPDIR |
+| `VOICESHADOWS_FUZZ_DIR` | Import every audio file in this folder with `swift test --filter importFuzzFolder`; each must be rejected cleanly or import with finite values |
 
 For example, run `TMPDIR="$PWD/../../scratch" VOICESHADOWS_SOAK_SECONDS=60 swift test -c release --filter studioEndurance` from the shared workspace checkout. Elsewhere, set TMPDIR to a writable scratch directory.
 
 ## Regression checks
 
 Run `./scripts/check.sh` after setup for Swift tests, Python audio and engine worker checks and a release build with warnings treated as errors. GitHub Actions runs the same script on every push and pull request (`.github/workflows/ci.yml`), once with Xcode 26 and once with Xcode 27, without the model: it installs only the audio packages, and checks that need MLX skip. Set `SWIFT_SCRATCH_PATH` to keep build products outside the checkout. `VOICESHADOWS_SNAPSHOT_DIR=/some/folder swift test --filter renderKeyViews` writes PNGs of each page in Light and Dark. Use `./scripts/check.sh --model` for an additional synthesis test with a synthetic macOS voice. The checks use temporary audio and a bundled LibriVox MP3 fixture. See the [learning log](docs/LEARNING.md) for measurements and follow-up checks.
+
+Two opt-in drivers exercise the warm engine with the real model, so each one loads it. Run them with `.runtime/venv/bin/python` on an otherwise quiet Mac:
+
+- `tests/warm_endurance.py --runtime-dir .runtime --minutes 30` repeats seeded renders and reports memory, timing and byte-identical takes.
+- `--cancel-matrix` cancels at a range of delays.
+- `tests/warm_stress.py --runtime-dir .runtime` renders long scripts, cancels a 50,000-character render, kills a worker mid-render and reloads.
+
+Add `--low-disk-folder` with a nearly full disk image to check the full-disk message.
 
 For a repeatable comparison of processing modes using two synthetic voices and three prompts per voice, run
 

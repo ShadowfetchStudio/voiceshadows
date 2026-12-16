@@ -1,3 +1,27 @@
+# Crucible · branch crucible/2026-12-16 · 2026-12-16
+
+Start with [the certification report](CRUCIBLE_2026-12-16.md). Release Quality score: 62 of the 80 points scored (Workflow pending). Readiness is conditional. The branch is not pushed. Version unchanged.
+
+Fixed:
+- an import crash on undecodable WAVs
+- render hangs when a leftover process holds the engine output
+- the 15 GB bf16 render peak (MLX cache bounded to 1 GB, now 8.5 GB)
+- the full-disk message
+- unreadable drafts being overwritten
+- the Xcode 26 CI compile failure
+
+When you change these paths, preserve:
+- `WorkspaceStore.openAudio` as the only way to open audio
+- the exit-watching threads in `follow` and `EngineWorker.start`, with their bounded EOF waits
+- `limit_buffer_cache()` before model load
+
+Next:
+- push the branch and watch both CI jobs
+- Developer ID signing and notarization
+- warm-worker peaks on an 8 GB or 16 GB Mac
+- cancel for transcription
+- VoiceOver and hardware checks with a person
+
 # Unreleased first batch · branch improve/first-batch · 2026-12-15
 
 Warm engine worker (`engine.py --serve`, `EngineWorker.swift`), Create Speech draft autosave (`DraftAutosave.swift`) and CI (`.github/workflows/ci.yml`). Version unchanged. See ARCHITECTURE "Warm engine worker", PERFORMANCE_BASELINE "Warm engine worker" and KNOWN_ISSUES 1 and 7. Preserve the seed replay in `ModelCache` and the bounded diagnostics wait. Next: first CI run, 8 GB memory pressure, product review.
