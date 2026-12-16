@@ -118,9 +118,14 @@ struct VoiceEditor: View {
                 HStack {
                     Text("Transcript").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if store.isTranscribing { ProgressView().controlSize(.small).accessibilityLabel("Transcribing") }
-                    Button("Transcribe on Mac", systemImage: "text.bubble") { store.autoTranscribeSelected() }
-                        .disabled(store.isTranscribing || !voice.isDurationValid)
+                    if store.isTranscribing {
+                        ProgressView().controlSize(.small).accessibilityLabel("Transcribing")
+                        Button("Cancel") { store.cancelTranscription() }
+                            .help("Stop on-device transcription")
+                    } else {
+                        Button("Transcribe on Mac", systemImage: "text.bubble") { store.autoTranscribeSelected() }
+                            .disabled(!voice.isDurationValid)
+                    }
                 }
                 if voice.needsTranscriptReview {
                     HStack(spacing: 12) {

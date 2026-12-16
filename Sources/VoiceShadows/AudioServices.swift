@@ -505,67 +505,71 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
 enum OnDeviceTranscriber {
-    static func request(url: URL, supported: Bool) throws -> SFSpeechURLRecognitionRequest {
-        guard supported else {
-            throw NSError(domain: "VoiceShadows", code: 3, userInfo: [
-                NSLocalizedDescriptionKey: "On-device English recognition is unavailable. Type or paste the transcript to keep your audio local."
-            ])
-        }
-        let request = SFSpeechURLRecognitionRequest(url: url)
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = true
-        return request
+    static let defaultTimeout: Duration = .seconds(90)
+
+    struct SegmentUpdate: Sendable {
+        var text: String
+        var firstTimestamp: TimeInterval
+        var isFinal: Bool
     }
 
-    static func transcribe(url: URL) async throws -> String {
-        let status = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { auth in
-                continuation.resume(returning: auth)
+    private final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<String, any Error>?
+        private var cancelDriver: (@Sendable () -> Void)?
+        private var cancelled = false
+        private var committedSegments: [String] = []
+        private var lastPartial = ""
+        private var lastStartTime: TimeInterval = -1
+
+        func install(continuation: CheckedContinuation<String, any Error>) -> Bool {
+            lock.withLock {
+                if cancelled { return false }
+                self.continuation = continuation
+                return true
             }
         }
-        guard status == .authorized else {
-            throw NSError(
-                domain: "VoiceShadows",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Speech recognition permission is required. Enable VoiceShadows in System Settings > Privacy & Security > Speech Recognition, or type the transcript manually."]
-            )
+
+        func setCancel(_ cancel: @escaping @Sendable () -> Void) {
+            let shouldCancelNow: Bool = lock.withLock {
+                if cancelled || continuation == nil { return true }
+                cancelDriver = cancel
+                return false
+            }
+            if shouldCancelNow { cancel() }
         }
 
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
-            throw NSError(
-                domain: "VoiceShadows",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "macOS Speech Recognizer is currently unavailable. You can type or paste the exact transcript manually."]
-            )
+        func cancel(with error: any Error) {
+            let (cont, driver): (CheckedContinuation<String, any Error>?, (@Sendable () -> Void)?) = lock.withLock {
+                cancelled = true
+                let c = continuation
+                let d = cancelDriver
+                continuation = nil
+                cancelDriver = nil
+                return (c, d)
+            }
+            driver?()
+            cont?.resume(throwing: error)
         }
 
-        let request = try request(url: url, supported: recognizer.supportsOnDeviceRecognition)
-
-        return try await withCheckedThrowingContinuation { continuation in
-            var resumed = false
-            var committedSegments: [String] = []
-            var lastPartial = ""
-            var lastStartTime: TimeInterval = -1
-
-            recognizer.recognitionTask(with: request) { result, error in
-                guard !resumed else { return }
-                if let error {
-                    // If we already captured partial speech before an end-of-speech error, return it.
+        func handle(_ event: Result<SegmentUpdate, any Error>) {
+            let (cont, result, driver): (CheckedContinuation<String, any Error>?, Result<String, any Error>?, (@Sendable () -> Void)?) = lock.withLock {
+                guard let c = continuation else { return (nil, nil, nil) }
+                switch event {
+                case .failure(let error):
                     let combined = (committedSegments + (lastPartial.isEmpty ? [] : [lastPartial]))
                         .joined(separator: " ")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
-                    resumed = true
+                    continuation = nil
+                    let d = cancelDriver
+                    cancelDriver = nil
                     if !combined.isEmpty {
-                        continuation.resume(returning: combined)
-                    } else {
-                        continuation.resume(throwing: error)
+                        return (c, .success(combined), d)
                     }
-                    return
-                }
-                if let result {
-                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let firstTimestamp = result.bestTranscription.segments.first?.timestamp ?? -1
+                    return (c, .failure(error), d)
+                case .success(let update):
+                    let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let firstTimestamp = update.firstTimestamp
 
                     // Detect when Apple Speech resets its utterance buffer after a long pause (>1.5s):
                     // Apple Speech populates non-zero timestamps on finalized hypotheses and resets back to 0.00 on new utterances.
@@ -585,13 +589,109 @@ enum OnDeviceTranscriber {
                         if firstTimestamp > 0 { lastStartTime = firstTimestamp }
                     }
 
-                    if result.isFinal {
-                        resumed = true
+                    if update.isFinal {
+                        continuation = nil
+                        cancelDriver = nil
                         let finalParts = committedSegments + (lastPartial.isEmpty ? [] : [lastPartial])
-                        continuation.resume(returning: finalParts.joined(separator: " "))
+                        return (c, .success(finalParts.joined(separator: " ")), nil)
                     }
+                    return (nil, nil, nil)
                 }
             }
+            driver?()
+            if let cont, let result { cont.resume(with: result) }
+        }
+    }
+
+    static func request(url: URL, supported: Bool) throws -> SFSpeechURLRecognitionRequest {
+        guard supported else {
+            throw NSError(domain: "VoiceShadows", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "On-device English recognition is unavailable. Type or paste the transcript to keep your audio local."
+            ])
+        }
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+        return request
+    }
+
+    private final class SpeechTaskBox: @unchecked Sendable {
+        let task: SFSpeechRecognitionTask
+        init(_ task: SFSpeechRecognitionTask) { self.task = task }
+        func cancel() { task.cancel() }
+    }
+
+    static func run(
+        timeout: Duration = defaultTimeout,
+        start: (@escaping @Sendable (Result<SegmentUpdate, any Error>) -> Void) -> (@Sendable () -> Void)
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let state = State()
+        let timer = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            state.cancel(with: NSError(
+                domain: "VoiceShadows",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "On-device transcription timed out. Try a shorter segment or type the transcript manually."]
+            ))
+        }
+        defer { timer.cancel() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard state.install(continuation: continuation) else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let cancel = start { event in state.handle(event) }
+                state.setCancel(cancel)
+            }
+        } onCancel: {
+            timer.cancel()
+            state.cancel(with: CancellationError())
+        }
+    }
+
+    static func transcribe(url: URL, timeout: Duration = defaultTimeout) async throws -> String {
+        try Task.checkCancellation()
+        let status = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { auth in
+                continuation.resume(returning: auth)
+            }
+        }
+        try Task.checkCancellation()
+        guard status == .authorized else {
+            throw NSError(
+                domain: "VoiceShadows",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Speech recognition permission is required. Enable VoiceShadows in System Settings > Privacy & Security > Speech Recognition, or type the transcript manually."]
+            )
+        }
+
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
+            throw NSError(
+                domain: "VoiceShadows",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "macOS Speech Recognizer is currently unavailable. You can type or paste the exact transcript manually."]
+            )
+        }
+
+        let request = try request(url: url, supported: recognizer.supportsOnDeviceRecognition)
+
+        return try await run(timeout: timeout) { emit in
+            let task = recognizer.recognitionTask(with: request) { result, error in
+                if let error {
+                    emit(.failure(error))
+                } else if let result {
+                    emit(.success(SegmentUpdate(
+                        text: result.bestTranscription.formattedString,
+                        firstTimestamp: result.bestTranscription.segments.first?.timestamp ?? -1,
+                        isFinal: result.isFinal
+                    )))
+                }
+            }
+            let box = SpeechTaskBox(task)
+            return { box.cancel() }
         }
     }
 }

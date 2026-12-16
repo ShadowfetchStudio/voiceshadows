@@ -110,6 +110,8 @@ final class WorkspaceStore: ObservableObject {
     private var lastRequest: (script: String, settings: SynthesisSettings, voice: VoiceReference)?
     private static let unsavedTake = "The audio is on disk, but the library couldn’t be saved. Export this take before closing VoiceShadows."
     private var pendingEdit: Task<Void, Never>?
+    private var transcriptionTask: Task<Void, Never>?
+    var transcriber: @Sendable (URL) async throws -> String = { try await OnDeviceTranscriber.transcribe(url: $0) }
     @Published private(set) var saveFailure: String?
 
     static let keepEngineLoadedDefaultsKey = "keepEngineLoaded"
@@ -471,6 +473,14 @@ final class WorkspaceStore: ObservableObject {
         return (analysis, window.0, window.1)
     }
 
+    func cancelTranscription() {
+        guard isTranscribing else { return }
+        transcriptionTask?.cancel()
+        transcriptionTask = nil
+        isTranscribing = false
+        statusBanner = "Transcription cancelled."
+    }
+
     func autoTranscribeSelected() {
         guard let ref = selectedReference, !isTranscribing else { return }
         guard sourceIsAvailable(ref) else {
@@ -485,7 +495,8 @@ final class WorkspaceStore: ObservableObject {
         statusBanner = "Transcribing active audio segment on-device…"
 
         let needsSlice = trimStart > 0 || trimEnd > 0 || ref.channels > 1
-        Task {
+        let runTranscriber = transcriber
+        transcriptionTask = Task {
             var tempSliceURL: URL?
             defer {
                 if let tempSliceURL { try? FileManager.default.removeItem(at: tempSliceURL) }
@@ -499,34 +510,41 @@ final class WorkspaceStore: ObservableObject {
                     try await Task.detached(priority: .userInitiated) {
                         try Self.extractTrimmedWAV(inputURL: sourceURL, outputURL: slice, trimStart: trimStart, trimEnd: trimEnd)
                     }.value
+                    try Task.checkCancellation()
                     transcribeURL = slice
                 } else {
                     transcribeURL = sourceURL
                 }
 
-                let text = try await OnDeviceTranscriber.transcribe(url: transcribeURL)
-                await MainActor.run {
-                    guard let idx = self.references.firstIndex(where: { $0.id == ref.id }),
-                          self.references[idx].trimStart == trimStart,
-                          self.references[idx].trimEnd == trimEnd,
-                          self.references[idx].transcript == ref.transcript else {
-                        self.isTranscribing = false
-                        self.statusBanner = "Reference changed during transcription. Kept your edits."
-                        return
-                    }
-                    self.references[idx].transcript = text
-                    self.references[idx].confirmTranscript()
-                    self.saveLibrary()
+                let text = try await runTranscriber(transcribeURL)
+                try Task.checkCancellation()
+                guard self.isTranscribing else { return }
+                self.transcriptionTask = nil
+                guard let idx = self.references.firstIndex(where: { $0.id == ref.id }),
+                      self.references[idx].trimStart == trimStart,
+                      self.references[idx].trimEnd == trimEnd,
+                      self.references[idx].transcript == ref.transcript else {
                     self.isTranscribing = false
-                    self.statusBanner = "Auto-transcription complete. Review and fix any word mismatches for peak cloning accuracy."
+                    self.statusBanner = "Reference changed during transcription. Kept your edits."
+                    return
                 }
+                self.references[idx].transcript = text
+                self.references[idx].confirmTranscript()
+                self.saveLibrary()
+                self.isTranscribing = false
+                self.statusBanner = "Auto-transcription complete. Review and fix any word mismatches for peak cloning accuracy."
+            } catch is CancellationError {
+                guard self.isTranscribing else { return }
+                self.transcriptionTask = nil
+                self.isTranscribing = false
+                self.statusBanner = "Transcription cancelled."
             } catch {
-                await MainActor.run {
-                    self.isTranscribing = false
-                    self.statusBanner = nil
-                    self.errorBanner = error.localizedDescription
-                    if (error as NSError).code == 1 { self.bannerAction = .openPrivacy(.speechRecognition) }
-                }
+                guard self.isTranscribing else { return }
+                self.transcriptionTask = nil
+                self.isTranscribing = false
+                self.statusBanner = nil
+                self.errorBanner = error.localizedDescription
+                if (error as NSError).code == 1 { self.bannerAction = .openPrivacy(.speechRecognition) }
             }
         }
     }
@@ -546,6 +564,7 @@ final class WorkspaceStore: ObservableObject {
             errorBanner = "The original recording is unavailable. Check the library drive and try again."
             return
         }
+        if isTranscribing && selectedReferenceId == ref.id { cancelTranscription() }
         guard moveToTrash(audioURL(for: ref)) else { return }
         references.removeAll(where: { $0.id == ref.id })
         if selectedReferenceId == ref.id {

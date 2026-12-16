@@ -9,6 +9,97 @@ import Testing
     #expect(try OnDeviceTranscriber.request(url: url, supported: true).requiresOnDeviceRecognition)
 }
 
+private final class AtomicFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
+}
+
+@Test func transcriptionCancellationStopsDriverAndResumesPromptly() async throws {
+    let driverCancelled = AtomicFlag()
+    let task = Task {
+        try await OnDeviceTranscriber.run(timeout: .seconds(10)) { _ in
+            return { driverCancelled.set() }
+        }
+    }
+    try await Task.sleep(for: .milliseconds(30))
+    task.cancel()
+    await #expect(throws: CancellationError.self) { _ = try await task.value }
+    #expect(driverCancelled.value)
+}
+
+@Test func transcriptionTimeoutCancelsStalledDriverAndIgnoresLateCallbacks() async throws {
+    let driverCancelled = AtomicFlag()
+    let lateEmitter = AtomicFlag()
+    do {
+        _ = try await OnDeviceTranscriber.run(timeout: .milliseconds(60)) { emit in
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(120))
+                emit(.success(.init(text: "late words", firstTimestamp: 0.5, isFinal: true)))
+                lateEmitter.set()
+            }
+            return { driverCancelled.set() }
+        }
+        Issue.record("Expected timeout error")
+    } catch {
+        #expect((error as NSError).code == 4)
+        #expect(error.localizedDescription.contains("timed out"))
+    }
+    #expect(driverCancelled.value)
+    // Allow the late callback to fire and verify it does not crash or double-resume.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(lateEmitter.value)
+}
+
+@Test func transcriptionStitchesResetUtterances() async throws {
+    let text = try await OnDeviceTranscriber.run(timeout: .seconds(5)) { emit in
+        Task.detached {
+            emit(.success(.init(text: "First sentence here.", firstTimestamp: 0.2, isFinal: false)))
+            emit(.success(.init(text: "Second sentence.", firstTimestamp: 0.0, isFinal: true)))
+        }
+        return {}
+    }
+    #expect(text == "First sentence here. Second sentence.")
+}
+
+@MainActor @Test func workspaceCancelTranscriptionClearsBusyState() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("vs-transcribe-cancel-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(root: root)
+    await store.openLibrary()
+    let wav = store.referencesDir.appendingPathComponent("ref.wav")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    do {
+        let file = try AVAudioFile(forWriting: wav, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000 * 4)!
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.05) }
+        try file.write(from: buffer)
+    }
+    let ref = VoiceReference(id: UUID(), name: "Voice", audioFilename: "ref.wav", transcript: "",
+                             source: .imported, duration: 4, sampleRate: 48000, channels: 1,
+                             peakDb: -14, rmsDb: -17, clipped: false, trimStart: 0, trimEnd: 0, createdAt: Date())
+    store.references = [ref]
+    store.selectedReferenceId = ref.id
+    let driverCancelled = AtomicFlag()
+    store.transcriber = { _ in
+        try await OnDeviceTranscriber.run(timeout: .seconds(10)) { _ in
+            return { driverCancelled.set() }
+        }
+    }
+    store.autoTranscribeSelected()
+    #expect(store.isTranscribing)
+    try await Task.sleep(for: .milliseconds(30))
+    store.cancelTranscription()
+    #expect(!store.isTranscribing)
+    #expect(store.statusBanner == "Transcription cancelled.")
+    #expect(store.errorBanner == nil)
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(driverCancelled.value)
+}
+
 @Test func selectedAudioUsesOnlyRequestedFrames() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
