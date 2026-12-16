@@ -420,6 +420,16 @@ def test_full_disk_is_named():
         finally:
             engine.shutil.disk_usage = real
         assert "free disk space" in message and Path(tmp).name in message, message
+        # Low space is only a guess about the cause, so the engine's own words stay in the
+        # message: an unrelated failure on a nearly full disk must still be readable, and the
+        # app still recognizes a setup problem by its text.
+        engine.shutil.disk_usage = lambda path: SimpleNamespace(total=2**30, used=2**30 - 2**20, free=2**20)
+        try:
+            setup = engine.describe_error(RuntimeError("Run setup.sh to install the tokenizer."), output)
+        finally:
+            engine.shutil.disk_usage = real
+        assert "free disk space" in setup and "Run setup.sh to install the tokenizer." in setup, setup
+        assert "System error." in message, message
         assert engine.describe_error(ValueError("Bad request."), None) == "Bad request."
     print("PASS: a full output disk is named in the render error")
 

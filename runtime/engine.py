@@ -568,18 +568,21 @@ LOW_DISK_BYTES = 64 * 2**20
 def describe_error(error: BaseException, output: Path | None = None) -> str:
     """The message for a failed render. A full disk shows up from libsndfile only as "System
     error.", so name it whenever the write failed for lack of space or the output folder is
-    nearly full."""
+    nearly full. Low space is only a likely cause, so the original words follow in that case:
+    an unrelated failure stays readable, and the app still recognizes a setup problem."""
     message = str(error) or type(error).__name__
-    full = getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT)
-    if not full and output is not None:
+    out_of_space = getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT)
+    low_space = False
+    if not out_of_space and output is not None:
         try:
-            full = shutil.disk_usage(output.parent).free < LOW_DISK_BYTES
+            low_space = shutil.disk_usage(output.parent).free < LOW_DISK_BYTES
         except OSError:
             pass
-    if full:
-        return (f"There isn’t enough free disk space to save the take in “{output.parent.name if output else 'the output folder'}”. "
-                "Free some space and try again.")
-    return message
+    if not (out_of_space or low_space):
+        return message
+    advice = (f"There isn’t enough free disk space to save the take in “{output.parent.name if output else 'the output folder'}”. "
+              "Free some space and try again.")
+    return advice if out_of_space else f"{advice} ({message})"
 
 
 # MLX keeps freed buffers for reuse, by default up to about the machine's whole memory (23 GB on a
