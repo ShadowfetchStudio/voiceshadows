@@ -1,4 +1,4 @@
-# Third-party components · VoiceShadows 1.8
+# Third-party components · VoiceShadows 1.9
 
 The source archive contains the app, scripts and tests, including the existing LibriVox MP3 stress-test fixture. The [MIT license](LICENSE) covers VoiceShadows code. Runtime setup fetches separate components. No Python environment, FFmpeg executable or model weights are shipped in the source release.
 

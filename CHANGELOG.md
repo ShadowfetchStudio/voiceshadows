@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Keep the voice model loaded between renders. Only the first render loads it; nothing loads until you press Generate. Through the app, later renders of a short line took 1.0 s instead of 2.3 s with 8-bit weights and 1.5–1.6 s instead of 12–13 s with bf16 on this Mac. The same seed still gives the same take. The model unloads after five idle minutes, on memory pressure, when the engine changes and at quit. Turn it off in Settings → Voice Engine.
+## 1.9.0 — 2026-12-16
+
+- Keep the voice model loaded between renders. Only the first render loads it; nothing loads until you press Generate. Through the app, later renders of a short line took 1.0 s instead of 2.3 s with 8-bit weights and 1.5–1.6 s instead of 12–13 s with bf16 on a 24 GB Apple silicon Mac. The same seed still gives the same take. The model unloads after five idle minutes, on memory pressure, when the engine changes and at quit. Turn it off in Settings → Voice Engine.
 - Autosave the Create Speech script, settings and voice, and restore them after a crash or quit. Saving the script, the new Clear button or Don’t Save removes the draft. Quitting asks about the script only when the draft couldn’t be saved.
 - Run the tests, the Python checks that need no model and a warnings-as-errors build in GitHub Actions, on both Xcode 26 (`macos-26`) and Xcode 27 (`xcode-27`). The package now compiles the same way with Swift 6.3 and 6.4. Polling test deadlines allow 30 seconds on slow machines.
 - Turn away audio that opens but can’t be decoded. Importing a WAV with 64-bit integer samples or thousands of channels used to quit the app, and a WAV with a zero sample rate imported with an infinite length that then stopped every library save.
@@ -10,6 +12,7 @@
 - Halve the voice engine’s peak memory while it renders. MLX kept freed buffers for reuse up to nearly all of the Mac’s memory: one bf16 render of a full-length part took the engine from 4.6 GB to 15.2 GB. With a 1 GB buffer cache the peak was 8.5 GB, takes stayed byte-identical and renders were no slower.
 - Say when a render failed because the disk holding the take is full. libsndfile reported it only as “System error.”
 - Keep a draft this version can’t read, damaged or saved by a newer VoiceShadows, as `CreateSpeechDraft-unreadable.json` instead of overwriting it.
+- Explain in the README what VoiceShadows is, how to build, run and check it from source, and how to open a copy that Gatekeeper blocks on another Mac. See the [Crucible release check](.ai-learning/CRUCIBLE_2026-12-16.md).
 
 ## 1.8.0 — 2026-12-15
 

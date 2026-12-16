@@ -1,38 +1,89 @@
 # VoiceShadows
 
-A native macOS voice studio for Apple silicon. Record a voice, edit a reference segment, and generate a 48 kHz, 24-bit mono WAV with Qwen3-TTS 1.7B Base and MLX Audio.
+A local voice-cloning text-to-speech studio for Apple silicon Macs. Record or import a short reference of a voice, trim it and check its transcript, then write a script: VoiceShadows speaks it in that voice and saves a 48 kHz, 24-bit mono WAV. Speech is generated with Qwen3-TTS 1.7B Base and MLX Audio. Recording, transcription and generation run on your Mac. Only the one-time engine setup goes online, to download the Python packages and model weights.
 
-[1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+Current version: **1.9.0** (build 11). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
+
+[1.9 Crucible release check](.ai-learning/CRUCIBLE_2026-12-16.md) · [1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+
+## What's new in 1.9
+
+- The voice model stays loaded between renders, so only the first render waits for it to load. Turn this off in **Settings → Voice Engine**.
+- The Create Speech script, settings and voice are autosaved and restored after a crash or quit. **Clear** empties the script.
+- A bf16 render peaks at about half the memory it used to (8.5 GB instead of 15.2 GB on the test Mac).
+- Audio that can't be decoded is turned away instead of quitting the app. A crashed engine ends the render promptly, and a full disk is named as the cause.
+
+See the [changelog](CHANGELOG.md) for details. Coming from 1.8, no library migration, engine package update or model download is needed.
 
 ## Features
 
 - **Record** a reference with a passage to read, a microphone picker that follows devices as you plug them in, a four-second mic check and a live dBFS meter. Takes are saved even if the microphone disappears or you quit mid-take.
 - **Import** WAV, MP3, AIFF, M4A or FLAC. Long files get a suggested 18-second segment.
 - **Edit the voice**: trim on the waveform or by the second, transcribe on this Mac, and review the words.
-- **Create speech** with presets and delivery controls. Generation shows progress, elapsed time and Cancel.
+- **Create speech** in the cloned voice with presets and delivery controls. Generation shows progress, elapsed time and Cancel.
 - **Clips**: play, compare settings side by side in the details inspector, restore a take's voice and settings, and export 48 kHz, 24-bit WAV files.
 
-Generation and transcription run on this Mac. Use your own voice or recordings you have permission to use. Review and label synthetic speech before sharing it.
+Use your own voice or recordings you have permission to use. Review and label synthetic speech before sharing it.
 
-## Build and install
+## Build and run from source
 
-Use macOS 15 or later, an Apple silicon Mac, Xcode 26 or newer, and [uv](https://docs.astral.sh/uv/). From the repository root:
+You need:
+
+- an Apple silicon Mac with macOS 15 or later
+- Xcode 26 or newer
+- [uv](https://docs.astral.sh/uv/), which the engine setup uses to install Python and its packages
+- an internet connection and about 5 GB of free space for the one-time engine setup
+
+**1. Get the source.** Download `VoiceShadows-1.9.0-source.tar.gz` and `SHA256SUMS` from the [1.9.0 release](https://github.com/ShadowfetchStudio/voiceshadows/releases/tag/v1.9.0), then check and unpack them:
 
 ```bash
-./runtime/setup.sh                 # one-time engine setup (downloads about 5 GB)
-./scripts/build-app.sh release     # builds dist/VoiceShadows.app
-./scripts/install.sh               # or: build, sign and install into /Applications
+shasum -a 256 -c SHA256SUMS
+tar -xzf VoiceShadows-1.9.0-source.tar.gz
+cd VoiceShadows-1.9.0
+```
+
+Or clone the repository with `git clone https://github.com/ShadowfetchStudio/voiceshadows.git` and `cd voiceshadows`.
+
+**2. Set up the voice engine (once).**
+
+```bash
+./runtime/setup.sh                 # downloads about 5 GB into .runtime/
 ```
 
 `setup.sh` chooses bf16 weights on Macs with at least 16 GB of memory and 8-bit weights otherwise. Pass `bf16` or `8bit` to choose. In Settings → Voice Engine → Setup instructions, select Automatic, 8-bit or BF16, then copy the command. Finish any active render, run the command in Terminal and click Check Again. Selecting an option only changes the command. The engine status shows the active checkpoint. Both model folders can coexist and take additional space.
 
-`install.sh` signs with your Apple Development identity if one is in the keychain (ad hoc otherwise), stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`.
+**3. Build and run.**
 
-The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.8 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
+```bash
+./scripts/build-app.sh release     # builds dist/VoiceShadows.app
+open dist/VoiceShadows.app
+```
+
+This build keeps its library in this folder's `VoiceData/` and uses the engine in `.runtime/`. Build with `--portable` for a copy that uses `~/Library/Application Support/VoiceShadows` instead and can live anywhere. See [where things live](#first-launch-and-where-things-live).
+
+**4. Install (optional).**
+
+```bash
+./scripts/install.sh               # builds, signs and installs into /Applications
+```
+
+`install.sh` stages the new copy beside the old one and swaps them, so the Dock icon keeps working. It refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere other than `/Applications`, and pass `--portable` for a copy that doesn't depend on this folder.
+
+After setup, `./scripts/check.sh` runs the tests and a release build with warnings treated as errors (see [Regression checks](#regression-checks)).
+
+### Signing and Gatekeeper
+
+VoiceShadows is not notarized, and no release includes a prebuilt app. The maintainer's builds are signed for development only (Apple Development, team MJ53Q33F9P). `build-app.sh` and `install.sh` sign with that team's Apple Development identity when it is in your keychain. Set `SIGNING_TEAM` to your own team ID, or `CODESIGN_IDENTITY` to a specific identity. Otherwise they use an ad hoc signature. Every build uses the hardened runtime.
+
+A copy you build opens normally on the Mac that built it. If you move a build to another Mac, for example in a ZIP or with AirDrop, Gatekeeper may block it because it isn't notarized. To open it anyway, Control-click the app in Finder and choose Open. If macOS still refuses, as macOS 15 and later do for apps that aren't notarized, open System Settings → Privacy & Security, click Open Anyway and confirm. Only do this for a copy you built or trust.
+
+### Updating and recovery
+
+The installer checks the target bundle identifier and staged signature. It retains the old bundle until the installed signature verifies. Make your own backup before updating. To recover, close the app and restore the previous signed app at its original path. Restore the matching runtime in its original folder. Version 1.9 reads the existing library format. Restore a library backup only if necessary, after preserving any newer recordings.
 
 To update just the engine packages in a configured checkout, quit VoiceShadows and run `uv pip install --python .runtime/venv/bin/python --index-url https://pypi.org/simple -r runtime/requirements.txt`. This keeps existing model weights. Only select trusted engine folders. Their Python interpreter runs with your account’s permissions.
 
-Releases are source only. Model weights and the Python environment are never bundled.
+Releases are source only. Model weights, the Python environment and voice recordings are never included.
 
 ## First launch and where things live
 
@@ -67,7 +118,7 @@ To install the engine for a portable copy by hand:
 
 **During generation.** Start the next script while a take renders. If the words have changed, the completed take goes to Clips and you stay in the editor. After 90 seconds without a progress update you can wait or cancel. Loading a model or rendering a long passage can take time. The first render loads the model; later renders reuse it (see **Voice engine memory** below). Cancel first asks the engine to stop and gives it two seconds before forcing the worker to exit. The app checks for a non-silent mono 48 kHz result before adding a take.
 
-**Voice engine memory.** VoiceShadows keeps the voice model loaded in a background engine between renders, so only the first render waits for it to load. The model loads only when you press Generate, never just because Create Speech is open. The loaded engine uses about 3.2 GB with 8-bit weights and 4.6 GB with bf16 on this Mac, and a bf16 render briefly peaked at about 8.5 GB. It unloads after five minutes without a render, when macOS reports memory pressure, when you change the engine folder or its model, and at quit. If the engine stops unexpectedly, the next Generate starts a new one. To load the model for every render instead, turn off **Settings → Voice Engine → Keep voice model loaded between renders**.
+**Voice engine memory.** VoiceShadows keeps the voice model loaded in a background engine between renders, so only the first render waits for it to load. The model loads only when you press Generate, never just because Create Speech is open. On the 24 GB Apple silicon test Mac, the loaded engine used about 3.2 GB with 8-bit weights and 4.6 GB with bf16, and a bf16 render briefly peaked at about 8.5 GB. It unloads after five minutes without a render, when macOS reports memory pressure, when you change the engine folder or its model, and at quit. If the engine stops unexpectedly, the next Generate starts a new one. To load the model for every render instead, turn off **Settings → Voice Engine → Keep voice model loaded between renders**.
 
 **Compare readings.** Generate the same script more than once, select one version in Clips and choose **Next Take** (⇧⌘]). The control appears when at least two matching takes are available in the current search. It cycles in library order even when sorted by duration. It starts playback from idle, keeps a paused take paused and transfers your relative position between recordings. Different pauses or phrasing may move a word. The highlighted take is the one you export.
 
