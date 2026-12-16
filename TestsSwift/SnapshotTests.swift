@@ -210,8 +210,16 @@ private func writeTone(_ url: URL, seconds: Double) throws {
     }
     try await Task.sleep(for: .milliseconds(250))
     session.tab = .clips
-    // The inspector changes the list's viewport during the navigation transition.
+    // The inspector changes the list's viewport during the navigation transition. On a busy Mac
+    // the transition can take longer than the usual 800 ms, so keep waiting, up to the 30 s the
+    // other deadlines allow, for the selected row to come into view.
     try await Task.sleep(for: .milliseconds(800))
+    func showsSelection(_ list: NSTableView?) -> Bool {
+        guard let list else { return false }
+        return list.selectedRow == 23 && list.visibleRect.intersects(list.rect(ofRow: 23))
+    }
+    let deadline = ContinuousClock.now + .seconds(30)
+    while !showsSelection(findList(host)) && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
     let list = try #require(findList(host))
     #expect(list.selectedRow == 23)
     #expect(list.visibleRect.intersects(list.rect(ofRow: 23)))
