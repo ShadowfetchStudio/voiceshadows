@@ -173,3 +173,51 @@ import Testing
     #expect(session.script == "Already typing")
     #expect(fixture.file.read() == saved)
 }
+
+/// A draft this version can't decode, damaged on disk or written by a newer VoiceShadows with
+/// settings it doesn't know, is set aside rather than overwritten or deleted.
+@MainActor @Test(arguments: ["{\"version\":1,\"script\":\"Half a dra", #"{"version":2,"script":"Future words","settings":{"preset":"Whisper"},"editedAt":"2030-01-01T00:00:00Z"}"#])
+func unreadableDraftIsSetAsideNotReplaced(contents: String) async throws {
+    let fixture = try DraftFixture()
+    defer { fixture.cleanUp() }
+    try FileManager.default.createDirectory(at: fixture.file.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(contents.utf8).write(to: fixture.file.url)
+    let (store, session, autosave) = try await fixture.launch(delay: .seconds(60))
+    defer { autosave.stop() }
+    #expect(session.script.isEmpty, "Nothing readable to restore")
+    #expect(store.statusBanner == nil)
+    session.script = "New words"
+    #expect(autosave.flush(), "\(autosave.lastError ?? "")")
+    #expect(fixture.file.read()?.script == "New words")
+    let aside = fixture.file.url.deletingLastPathComponent().appendingPathComponent("CreateSpeechDraft-unreadable.json")
+    #expect(try String(contentsOf: aside, encoding: .utf8) == contents)
+    // Clearing the editor removes only the readable draft.
+    session.script = ""
+    #expect(autosave.flush())
+    #expect(fixture.file.read() == nil)
+    #expect(FileManager.default.fileExists(atPath: aside.path))
+}
+
+/// A folder that becomes read-only, for example on a locked volume, fails the save and keeps the
+/// quit question. Once it is writable again the next save succeeds and clears the error.
+@MainActor @Test func autosaveRecoversWhenTheFolderBecomesWritableAgain() async throws {
+    let fixture = try DraftFixture()
+    defer { fixture.cleanUp() }
+    let folder = fixture.file.url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let (store, session, autosave) = try await fixture.launch(delay: .seconds(60))
+    defer { autosave.stop() }
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+    session.script = "Kept in memory"
+    #expect(!autosave.flush())
+    #expect(autosave.lastError != nil)
+    #expect(session.quitNeedsScriptDecision(in: store))
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    #expect(autosave.flush())
+    #expect(autosave.lastError == nil)
+    #expect(fixture.file.read()?.script == "Kept in memory")
+    #expect(!session.quitNeedsScriptDecision(in: store))
+    let mode = try FileManager.default.attributesOfItem(atPath: fixture.file.url.path)[.posixPermissions] as? Int
+    #expect(mode == 0o600)
+}

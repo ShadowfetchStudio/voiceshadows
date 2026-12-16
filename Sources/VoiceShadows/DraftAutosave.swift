@@ -25,10 +25,17 @@ struct DraftFile: Sendable {
         return try? JSONDecoder().decode(CreateSpeechDraft.self, from: data)
     }
 
+    /// Where a draft this version can't read is kept, so a damaged file or one written by a newer
+    /// VoiceShadows is never overwritten or deleted.
+    var unreadableURL: URL {
+        url.deletingLastPathComponent().appendingPathComponent(url.deletingPathExtension().lastPathComponent + "-unreadable.json")
+    }
+
     /// Writes `draft` unless the file holds one edited later, for example by another copy of the
     /// app. Returns whether the draft was written.
     @discardableResult
     func write(_ draft: CreateSpeechDraft) throws -> Bool {
+        try setAsideIfUnreadable()
         if let saved = read(), saved.editedAt > draft.editedAt { return false }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -41,10 +48,22 @@ struct DraftFile: Sendable {
     /// Removes the saved draft unless it was edited after `date`. Returns whether none remains.
     @discardableResult
     func remove(ifNotEditedAfter date: Date) throws -> Bool {
+        try setAsideIfUnreadable()
         guard FileManager.default.fileExists(atPath: url.path) else { return true }
         if let saved = read(), saved.editedAt > date { return false }
         try FileManager.default.removeItem(at: url)
         return true
+    }
+
+    /// Moves a draft file that exists but doesn't decode to `unreadableURL`, replacing an older
+    /// unreadable copy. A file that can't be read at all (no permission) is left alone, so the
+    /// write that follows reports the error.
+    private func setAsideIfUnreadable() throws {
+        guard let data = try? Data(contentsOf: url),
+              (try? JSONDecoder().decode(CreateSpeechDraft.self, from: data)) == nil else { return }
+        let manager = FileManager.default
+        if manager.fileExists(atPath: unreadableURL.path) { try manager.removeItem(at: unreadableURL) }
+        try manager.moveItem(at: url, to: unreadableURL)
     }
 }
 
