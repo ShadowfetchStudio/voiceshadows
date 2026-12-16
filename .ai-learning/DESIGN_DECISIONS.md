@@ -40,5 +40,5 @@ Use manual UTF-8 export and a quit reminder. A late render should leave newer te
 
 - Keep the one-shot path behind a setting instead of removing it. It is the low-memory choice and keeps the CLI and model smoke behavior identical.
 - Cancel in process and keep the model; fall back to killing the worker after two seconds. Replaying load-time RNG draws keeps seeds reproducible, verified byte for byte.
-- Prewarm when Create Speech opens, only with a ready engine and a selected voice, and let the idle timeout free it.
+- Load the model on the first Generate only. Prewarming when Create Speech opened was built and then removed: it held 3.2–4.6 GB on Macs that also run other local models even when nobody pressed Generate.
 - Autosave the draft instead of asking at quit. The quit question stays only when the draft could not be written or a later draft from another copy exists.

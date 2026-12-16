@@ -89,9 +89,10 @@ final class DiagnosticTail: @unchecked Sendable {
 /// Both directions carry newline-delimited JSON. The app writes `render` and `cancel` requests
 /// with an integer `id`. The engine tags its `progress` and `error` events with that id and ends
 /// each request with `done` (`ok`, `error` or `cancelled`). Stdin is also the lifeline: when the
-/// app quits, crashes or closes it, the engine exits. The worker starts on the first render (or a
-/// prewarm), stops after `idleTimeout`, on memory pressure, when the engine folder changes and at
-/// quit. A worker that died is replaced by the next render.
+/// app quits, crashes or closes it, the engine exits. The worker starts only on the first render,
+/// never ahead of it, so the model takes memory only once the person has asked for speech. It
+/// stops after `idleTimeout`, on memory pressure, when the engine folder changes and at quit. A
+/// worker that died is replaced by the next render.
 @MainActor
 final class EngineWorker {
     struct Launch: Equatable, Sendable {
@@ -251,19 +252,6 @@ final class EngineWorker {
         }
     }
 
-    /// Starts a worker that loads the model before the first request arrives.
-    func prewarm(_ launch: Launch) {
-        guard pending == nil else { return }
-        if let instance, instance.launch == launch, instance.process.isRunning {
-            scheduleIdleShutdown()
-            return
-        }
-        if let instance { stop(instance, force: false) }
-        // A failure here is silent. Generate starts the engine again and reports the problem.
-        guard (try? start(launch, preload: true)) != nil else { return }
-        scheduleIdleShutdown()
-    }
-
     /// Frees the model now if idle, otherwise as soon as the current render ends.
     func releaseWhenIdle() {
         if pending != nil {
@@ -288,14 +276,13 @@ final class EngineWorker {
     private func running(_ launch: Launch) throws -> Instance {
         if let instance, instance.launch == launch, instance.process.isRunning { return instance }
         if let instance { stop(instance, force: false) }
-        return try start(launch, preload: false)
+        return try start(launch)
     }
 
-    private func start(_ launch: Launch, preload: Bool) throws -> Instance {
+    private func start(_ launch: Launch) throws -> Instance {
         let process = Process()
         process.executableURL = launch.python
         process.arguments = [launch.engineScript.path, "--serve", "--runtime-dir", launch.runtimeDir.path]
-            + (preload ? ["--preload"] : [])
         let output = Pipe(), errors = Pipe(), input = Pipe()
         process.standardOutput = output
         process.standardError = errors

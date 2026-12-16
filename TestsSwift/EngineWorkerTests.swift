@@ -200,22 +200,20 @@ private func processExists(_ pid: Int32) -> Bool {
     try await waitForExit(pid, fixture: fixture)
 }
 
-@MainActor @Test func prewarmStartsOneWorkerThatTheFirstRenderUses() async throws {
+@MainActor @Test func modelLoadsOnlyWhenGenerateIsPressed() async throws {
     let fixture = try await GenerationFixture(warm: true, worker: copiesReference)
     defer { fixture.cleanUp() }
     let store = fixture.store
-    store.prewarmEngine()
-    let pid = try #require(store.engineWorker.processIdentifier)
-    store.prewarmEngine()
-    #expect(store.engineWorker.processIdentifier == pid)
+    // A ready engine and a selected voice are not enough. Nothing holds model memory yet.
+    await store.refreshEngineStatus()
+    store.engineReady = true
+    #expect(!store.engineWorker.isRunning && !store.engineLoaded)
+    #expect(fixture.warmLaunches == 0)
     fixture.start()
     try await fixture.wait { !store.isGenerating }
     #expect(store.generatedClips.count == 1)
-    #expect(store.engineWorker.processIdentifier == pid)
+    #expect(store.engineWorker.isRunning && store.engineLoaded, "Generate started the worker and it stays warm")
     #expect(fixture.warmLaunches == 1)
-    store.keepsEngineLoaded = false
-    store.prewarmEngine()
-    #expect(!store.engineWorker.isRunning)
 }
 
 @Test func lineFramerMatchesTheOneShotReader() {

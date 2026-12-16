@@ -875,17 +875,6 @@ class Worker:
             pass
         stop_after_parent_exit()
 
-    def preload(self) -> None:
-        try:
-            set_offline_environment(self.runtime_dir)
-            with redirect_stdout(sys.stderr):
-                self.models.get(self.runtime_dir)
-        except KeyboardInterrupt:
-            pass
-        except Exception as error:
-            # The next render loads again and reports the problem to the person.
-            print(f"VoiceShadows: preload failed: {error}", file=sys.stderr)
-
     def run(self) -> None:
         while True:
             try:
@@ -935,8 +924,6 @@ def serve(args) -> int:
     reader.start()
     emit("ready", protocol=SERVE_PROTOCOL_VERSION, pid=os.getpid())
     try:
-        if args.preload:
-            worker.preload()
         worker.run()
     except EngineShutdown:
         return 130
@@ -948,7 +935,6 @@ def main() -> int:
     parser.add_argument("--analyze", type=Path, default=None, help="Analyze an audio file (WAV/MP3) and exit")
     parser.add_argument("--serve", action="store_true",
                         help="Keep the model loaded and render requests from stdin. EOF on stdin stops the worker.")
-    parser.add_argument("--preload", action="store_true", help="With --serve, load the model before the first request.")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--transcript-file", type=Path)
     parser.add_argument("--script-file", type=Path)

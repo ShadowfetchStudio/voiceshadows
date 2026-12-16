@@ -80,4 +80,5 @@ Opt-in `renderTimingOneShotVersusWarm` (EngineIntegrationTests): one short line 
 - With 8-bit weights in the file cache, a fresh process costs about 1.3 s over a warm render. bf16 load dominated at 10–12 s. A cold first 8-bit load took 8 s.
 - Direct engine runs launched from the agent shell were much slower for the one-shot path (8.9–21.4 s per render; model load alone 6.2 s with 1.6 s of CPU) while warm second renders were 1.0–4.1 s. The cause was not isolated (shell QoS or I/O throttling and concurrent load are candidates). The app-path numbers above are the ones Generate sees.
 - Memory held by an idle warm worker (`footprint`): 3,238 MB with 8-bit and 4,613 MB with bf16, unchanged after a second render. Before loading: 10–12 MB.
+- The model loads on the first Generate only, not when Create Speech opens, so this memory is held only after a render and for at most five idle minutes. "Warm #1" above includes that load.
 - Real in-process cancel (8-bit, six-sentence script, 1.5 s into part 1) answered in 0.45 s.

@@ -149,8 +149,6 @@ struct SpeechView: View {
         } message: {
             Text("The words and their autosaved draft are removed. Voice and delivery settings stay.")
         }
-        // Load the voice model while the script is written, if the engine is kept loaded.
-        .onAppear { store.prewarmEngine() }
     }
 
     static func durationEstimate(words: Int, speed: Double) -> String {

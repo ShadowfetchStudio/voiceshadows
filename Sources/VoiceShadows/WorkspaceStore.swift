@@ -726,12 +726,6 @@ final class WorkspaceStore: ObservableObject {
                             engineScript: engineScriptURL, runtimeDir: runtimeDir)
     }
 
-    /// Loads the model ahead of the first Generate, for example when Create Speech opens.
-    func prewarmEngine() {
-        guard keepsEngineLoaded, libraryReady, engineReady, !isGenerating, selectedReference != nil else { return }
-        engineWorker.prewarm(engineLaunch)
-    }
-
     func setKeepsEngineLoaded(_ keep: Bool) {
         defaults.set(keep, forKey: Self.keepEngineLoadedDefaultsKey)
         keepsEngineLoaded = keep
