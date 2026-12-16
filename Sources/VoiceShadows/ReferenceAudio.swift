@@ -68,6 +68,20 @@ struct ReferenceMix {
 }
 
 extension WorkspaceStore {
+    /// Opens audio for reading, rejecting files AVAudioFile can open but not decode. Its seek and
+    /// read raise Objective-C exceptions, which end the app, when there is no converter from the
+    /// file's format to its processing format (64-bit integer PCM, thousands of channels). A zero
+    /// sample rate would make every duration infinite.
+    nonisolated static func openAudio(_ url: URL) throws -> AVAudioFile {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard format.sampleRate.isFinite, format.sampleRate >= 1, format.channelCount > 0, file.length >= 0,
+              AVAudioConverter(from: file.fileFormat, to: format) != nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return file
+    }
+
     private nonisolated static func wavWriter(_ url: URL, sampleRate: Double, channels: Int) throws -> AVAudioFile {
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate,
@@ -95,7 +109,7 @@ extension WorkspaceStore {
     }
 
     nonisolated static func analyzeWAV(at url: URL) throws -> AudioAnalysis {
-        let file = try AVAudioFile(forReading: url)
+        let file = try openAudio(url)
         let format = file.processingFormat
         let channels = Int(format.channelCount)
         var mix = ReferenceMix(channels: channels)
@@ -112,7 +126,7 @@ extension WorkspaceStore {
     nonisolated static func convertToWAV(inputURL: URL, outputURL: URL) throws {
         // Decode once. Preserve the original channels and rate so the engine can
         // mix the actual selection and resample directly to its 24 kHz input.
-        let input = try AVAudioFile(forReading: inputURL)
+        let input = try openAudio(inputURL)
         let format = input.processingFormat
         let output = try wavWriter(outputURL, sampleRate: format.sampleRate, channels: Int(format.channelCount))
         defer { output.close() }
@@ -120,7 +134,7 @@ extension WorkspaceStore {
     }
 
     nonisolated static func extractTrimmedWAV(inputURL: URL, outputURL: URL, trimStart: Double, trimEnd: Double) throws {
-        let file = try AVAudioFile(forReading: inputURL)
+        let file = try openAudio(inputURL)
         let rate = file.processingFormat.sampleRate
         let duration = Double(file.length) / rate
         let start = AVAudioFramePosition((min(max(0, trimStart), duration) * rate).rounded(.toNearestOrEven))

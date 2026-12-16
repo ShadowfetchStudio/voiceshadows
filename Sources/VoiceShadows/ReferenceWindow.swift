@@ -14,7 +14,7 @@ struct ReferenceWindow {
     private let peak: Float
 
     init(url: URL, start: Double = 0, end: Double = 0) throws {
-        let file = try AVAudioFile(forReading: url)
+        let file = try WorkspaceStore.openAudio(url)
         let format = file.processingFormat
         let rate = format.sampleRate
         guard rate > 0, start >= 0, end >= 0,

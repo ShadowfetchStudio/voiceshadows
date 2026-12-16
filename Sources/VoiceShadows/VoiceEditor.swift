@@ -3,7 +3,7 @@ import SwiftUI
 
 enum Waveform {
     static func peaks(url: URL, count: Int = 320) throws -> [Float] {
-        let file = try AVAudioFile(forReading: url)
+        let file = try WorkspaceStore.openAudio(url)
         let format = file.processingFormat
         guard file.length > 0, count > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16384),
