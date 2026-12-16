@@ -67,6 +67,7 @@ struct VoiceShadowsApp: App {
 /// Library loading, the unavailable state and the studio itself.
 struct StudioRoot: View {
     @EnvironmentObject var store: WorkspaceStore
+    @EnvironmentObject var session: StudioSession
 
     var body: some View {
         Group {
@@ -95,6 +96,8 @@ struct StudioRoot: View {
         .onChange(of: store.libraryReady || store.libraryIssue != nil) {
             LaunchTrace.mark("library")
             LaunchTrace.dumpMenus()
+            // Restore after the voices load, so the draft's voice can be selected.
+            if store.libraryReady { session.startDraftAutosave(store: store) }
         }
         .task { await store.openLibrary() }
     }

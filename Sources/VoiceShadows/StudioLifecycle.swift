@@ -30,17 +30,19 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     weak var recorder: AudioRecorder?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if let store, let session, session.needsScriptSave(in: store) {
+        // An autosaved draft comes back at the next launch. Ask only when it couldn't be saved.
+        if let store, let session, session.quitNeedsScriptDecision(in: store) {
             let alert = NSAlert()
             alert.messageText = "Save your script before quitting?"
-            alert.informativeText = "The text in Create Speech is only in this window. You can save it as a text file."
+            alert.informativeText = "VoiceShadows couldn’t keep a copy of the text in Create Speech for next time. You can save it as a text file."
             alert.addButton(withTitle: "Save Script…")
             alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
             alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
             switch alert.runModal() {
             case .alertFirstButtonReturn:
                 guard session.saveScript() else { return .terminateCancel }
-            case .alertThirdButtonReturn: break
+            case .alertThirdButtonReturn:
+                session.draftAutosave?.discard()
             default: return .terminateCancel
             }
         }

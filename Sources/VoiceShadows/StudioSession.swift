@@ -14,6 +14,29 @@ final class StudioSession: ObservableObject {
     @Published var customPassage = ""
     @Published var script = ""
     private var exportedScript: String?
+    /// Keeps the script, settings and voice on disk while the person works. Set at launch.
+    private(set) var draftAutosave: DraftAutosave?
+
+    /// Restores the last draft and starts saving changes. Call once the library is open.
+    func startDraftAutosave(store: WorkspaceStore, autosave: DraftAutosave = DraftAutosave()) {
+        guard draftAutosave == nil else { return }
+        draftAutosave = autosave
+        if autosave.start(session: self, store: store) {
+            store.statusBanner = "Restored your Create Speech draft."
+        }
+    }
+
+    /// At quit, a draft that is safely autosaved needs no question. Otherwise ask, as before.
+    func quitNeedsScriptDecision(in store: WorkspaceStore) -> Bool {
+        if let draftAutosave, draftAutosave.flush() { return false }
+        return needsScriptSave(in: store)
+    }
+
+    /// Empties the editor and forgets the autosaved draft. Settings and voice stay.
+    func discardDraft() {
+        script = ""
+        draftAutosave?.discard()
+    }
 
     var canSaveScript: Bool { !script.isEmpty }
 
@@ -29,6 +52,8 @@ final class StudioSession: ObservableObject {
     func writeScript(to url: URL) throws {
         try script.write(to: url, atomically: true, encoding: .utf8)
         exportedScript = script
+        // The words are in the person's own file now.
+        draftAutosave?.discard()
     }
 
     @discardableResult

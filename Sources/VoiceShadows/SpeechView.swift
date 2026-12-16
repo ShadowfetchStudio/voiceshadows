@@ -7,6 +7,7 @@ struct SpeechView: View {
     @FocusState private var scriptFocused: Bool
     @State private var advanced = false
     @State private var replace = false
+    @State private var clear = false
 
     private var enhance: Bool { session.settings.enhanceMP3(isMP3: store.selectedReference?.isMP3Source == true) }
     private var issue: String? { session.generationIssue(store: store) }
@@ -44,6 +45,11 @@ struct SpeechView: View {
                                 }
                                 .disabled(!session.canSaveScript)
                                 .help("Save the script as text (⌘S)")
+                                Button("Clear", systemImage: "xmark.circle") {
+                                    if session.needsScriptSave(in: store) { clear = true } else { session.discardDraft() }
+                                }
+                                .disabled(session.script.isEmpty)
+                                .help("Clear the script and its autosaved draft")
                                 Button("Use Sample") {
                                     if session.script.isEmpty { insertSample() }
                                     else { replace = true }
@@ -136,6 +142,12 @@ struct SpeechView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The sample will replace your draft. Save any text you want to keep first with ⌘S.")
+        }
+        .alert("Clear the script?", isPresented: $clear) {
+            Button("Clear", role: .destructive) { session.discardDraft() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The words and their autosaved draft are removed. Voice and delivery settings stay.")
         }
         // Load the voice model while the script is written, if the engine is kept loaded.
         .onAppear { store.prewarmEngine() }
