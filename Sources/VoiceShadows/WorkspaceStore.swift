@@ -20,7 +20,8 @@ enum PrivacyPane: String {
     }
 }
 
-/// The engine as the user sees it. Generation starts a fresh engine process each time.
+/// The engine as the user sees it. Generation uses a warm worker that keeps the model loaded
+/// between renders, or a fresh process per render when the person turns that off.
 enum EngineState: Equatable {
     case checking
     case ready(String)
@@ -82,7 +83,14 @@ final class WorkspaceStore: ObservableObject {
     @Published var errorBanner: String? { didSet { bannerAction = nil } }
     @Published var bannerAction: BannerAction?
 
-    @Published private(set) var locations: StudioLocations
+    @Published private(set) var locations: StudioLocations {
+        didSet {
+            // Another engine folder means another model. Free the old one.
+            if locations.runtimeDir != oldValue.runtimeDir || locations.engineScript != oldValue.engineScript {
+                engineWorker.releaseWhenIdle()
+            }
+        }
+    }
     var projectRoot: URL { locations.home }
     var dataRoot: URL { locations.dataRoot }
     var referencesDir: URL { dataRoot.appendingPathComponent("references", isDirectory: true) }
@@ -104,6 +112,16 @@ final class WorkspaceStore: ObservableObject {
     private var pendingEdit: Task<Void, Never>?
     @Published private(set) var saveFailure: String?
 
+    static let keepEngineLoadedDefaultsKey = "keepEngineLoaded"
+    /// Keep the voice model in a warm worker between renders. Off starts a process per render.
+    @Published var keepsEngineLoaded: Bool {
+        didSet { if !keepsEngineLoaded { engineWorker.releaseWhenIdle() } }
+    }
+    /// True while a warm worker holds the model in memory.
+    @Published private(set) var engineLoaded = false
+    let engineWorker = EngineWorker()
+    private var renderingWarm = false
+
     convenience init() {
         let locations = StudioLocations.resolve()
         // Only a checkout needs its project folder. The standard layout creates its own folder.
@@ -119,6 +137,8 @@ final class WorkspaceStore: ObservableObject {
         self.locations = locations
         self.requireEngineSource = requireEngineSource
         self.defaults = defaults
+        keepsEngineLoaded = defaults.object(forKey: Self.keepEngineLoadedDefaultsKey) as? Bool ?? true
+        engineWorker.onLoadedChange = { [weak self] loaded in self?.engineLoaded = loaded }
     }
 
     private enum LibraryError: Error { case missingProject, invalidMetadata, invalidStorage }
@@ -128,7 +148,7 @@ final class WorkspaceStore: ObservableObject {
         if !engineChecked { return .checking }
         if !engineReady { return .needsSetup(engineStatusMessage) }
         if let lastGenerationFailure { return .failed(lastGenerationFailure) }
-        return .ready(engineStatusMessage)
+        return .ready(engineLoaded ? engineStatusMessage + " · Loaded for quick renders" : engineStatusMessage)
     }
 
     func openLibrary() async {
@@ -271,6 +291,8 @@ final class WorkspaceStore: ObservableObject {
             EngineInspection.inspect(runtimeDir: runtime, engineScript: script)
         }.value
         guard runtime == runtimeDir else { return inspection }
+        // Setup can link another precision into the same folder.
+        if engineInspection != nil && engineInspection != inspection { engineWorker.releaseWhenIdle() }
         engineInspection = inspection
         engineReady = inspection.ready
         engineStatusMessage = inspection.summary
@@ -683,7 +705,67 @@ final class WorkspaceStore: ObservableObject {
 
         let job = RenderJob(reference: ref, script: cleanedScript, settings: settings,
                             temporary: tempDir, output: outputURL)
-        runEngine(job, python: pythonURL, arguments: args)
+        guard keepsEngineLoaded else {
+            runEngine(job, python: pythonURL, arguments: args)
+            return
+        }
+        // The same values the command line receives, rounded the same way.
+        func rounded(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+        let request = EngineWorker.RenderRequest(
+            reference: audioURL(for: ref).path, transcriptFile: transcriptURL.path, scriptFile: scriptURL.path,
+            output: outputURL.path, trimStart: ref.trimStart, trimEnd: ref.trimEnd, cleanAudio: settings.cleanAudio,
+            mp3Optimize: settings.mp3Optimize == true, temperature: rounded(settings.temperature),
+            topP: rounded(settings.topP), repetitionPenalty: rounded(settings.repetitionPenalty),
+            speed: rounded(settings.speed),
+            seed: Int(settings.seedText.trimmingCharacters(in: .whitespacesAndNewlines)))
+        runWarm(job, request: request)
+    }
+
+    var engineLaunch: EngineWorker.Launch {
+        EngineWorker.Launch(python: runtimeDir.appendingPathComponent("venv/bin/python"),
+                            engineScript: engineScriptURL, runtimeDir: runtimeDir)
+    }
+
+    /// Loads the model ahead of the first Generate, for example when Create Speech opens.
+    func prewarmEngine() {
+        guard keepsEngineLoaded, libraryReady, engineReady, !isGenerating, selectedReference != nil else { return }
+        engineWorker.prewarm(engineLaunch)
+    }
+
+    func setKeepsEngineLoaded(_ keep: Bool) {
+        defaults.set(keep, forKey: Self.keepEngineLoadedDefaultsKey)
+        keepsEngineLoaded = keep
+    }
+
+    /// Frees the model at quit. The engine also exits on its own if the app goes away.
+    func shutDownEngine() {
+        engineWorker.shutDown()
+    }
+
+    private func runWarm(_ job: RenderJob, request: EngineWorker.RenderRequest) {
+        renderingWarm = true
+        let launch = engineLaunch
+        Task {
+            let outcome: EngineWorker.Outcome
+            do {
+                if cancellationRequested { throw CancellationError() }
+                outcome = try await engineWorker.render(request, launch: launch) { event in
+                    self.applyProgress(event)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: job.temporary)
+                concludeLaunchFailure(error)
+                return
+            }
+            let temporary = job.temporary, output = job.output
+            let analysis = await Task.detached(priority: .userInitiated) { () -> AudioAnalysis? in
+                try? FileManager.default.removeItem(at: temporary)
+                guard outcome.exitCode == 0, outcome.engineError == nil, Self.isAvailableAudio(output) else { return nil }
+                return try? Self.analyzeWAV(at: output)
+            }.value
+            conclude(job, exitCode: outcome.exitCode, lastError: outcome.engineError,
+                     diagnostics: outcome.diagnostics, analysis: analysis)
+        }
     }
 
     private struct RenderJob: Sendable {
@@ -719,43 +801,50 @@ final class WorkspaceStore: ObservableObject {
                 let exitCode = process.terminationStatus
                 let analysis = exitCode == 0 && lastError == nil && Self.isAvailableAudio(outputURL)
                     ? try? Self.analyzeWAV(at: outputURL) : nil
-                await MainActor.run {
-                    let cancelled = self.cancellationRequested
-                    self.finishGeneration()
-                    if cancelled || exitCode == 130 || exitCode == 15 {
-                        _ = unlink(outputURL.path)
-                        self.reportCancellation()
-                    } else if let analysis, analysis.duration.isFinite, analysis.duration > 0,
-                              analysis.peakDb > -96, analysis.channels == 1, analysis.sampleRate == 48000 {
-                        self.publish(job, duration: analysis.duration)
-                    } else {
-                        _ = unlink(outputURL.path)
-                        let reason = analysis?.peakDb == -96
-                            ? "The take was silent. Check the reference and try a different seed."
-                            : "The engine didn’t return playable 48 kHz mono audio. Try again."
-                        let message = lastError ?? (exitCode == 0 ? reason : nil)
-                        let failure = Self.generationFailure(engineMessage: message, diagnostics: errText, exitCode: exitCode)
-                        self.lastGenerationFailure = failure.message
-                        self.errorBanner = failure.message
-                        self.bannerAction = failure.action
-                    }
-                }
+                await self.conclude(job, exitCode: exitCode, lastError: lastError, diagnostics: errText, analysis: analysis)
             } catch {
                 try? FileManager.default.removeItem(at: tempDir)
-                await MainActor.run {
-                    let cancelled = self.cancellationRequested
-                    self.finishGeneration()
-                    if cancelled {
-                        self.reportCancellation()
-                        return
-                    }
-                    let message = "The voice engine couldn’t start. Its Python environment may have moved or been removed. Run setup again for this engine folder. (\(error.localizedDescription))"
-                    self.lastGenerationFailure = message
-                    self.errorBanner = message
-                    self.bannerAction = .openEngineSetup
-                }
+                await self.concludeLaunchFailure(error)
             }
         }
+    }
+
+    /// Publishes a verified take or reports why there is none. A cancellation request wins.
+    private func conclude(_ job: RenderJob, exitCode: Int32, lastError: String?, diagnostics: String,
+                          analysis: AudioAnalysis?) {
+        let outputURL = job.output
+        let cancelled = cancellationRequested
+        finishGeneration()
+        if cancelled || exitCode == 130 || exitCode == 15 {
+            _ = unlink(outputURL.path)
+            reportCancellation()
+        } else if let analysis, analysis.duration.isFinite, analysis.duration > 0,
+                  analysis.peakDb > -96, analysis.channels == 1, analysis.sampleRate == 48000 {
+            publish(job, duration: analysis.duration)
+        } else {
+            _ = unlink(outputURL.path)
+            let reason = analysis?.peakDb == -96
+                ? "The take was silent. Check the reference and try a different seed."
+                : "The engine didn’t return playable 48 kHz mono audio. Try again."
+            let message = lastError ?? (exitCode == 0 ? reason : nil)
+            let failure = Self.generationFailure(engineMessage: message, diagnostics: diagnostics, exitCode: exitCode)
+            lastGenerationFailure = failure.message
+            errorBanner = failure.message
+            bannerAction = failure.action
+        }
+    }
+
+    private func concludeLaunchFailure(_ error: Error) {
+        let cancelled = cancellationRequested
+        finishGeneration()
+        if cancelled {
+            reportCancellation()
+            return
+        }
+        let message = "The voice engine couldn’t start. Its Python environment may have moved or been removed. Run setup again for this engine folder. (\(error.localizedDescription))"
+        lastGenerationFailure = message
+        errorBanner = message
+        bannerAction = .openEngineSetup
     }
 
     private func publish(_ job: RenderJob, duration dur: Double) {
@@ -794,49 +883,32 @@ final class WorkspaceStore: ObservableObject {
         return String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Consume newline-delimited JSON without retaining unbounded model log lines.
-    /// EOF also terminates the last event, even when the worker omitted a newline.
+    /// Consume newline-delimited JSON events until EOF. Returns the last error message.
     private nonisolated func readEngineEvents(_ pipe: Pipe) async -> String? {
-        var line = Data()
-        var discarding = false
+        var framer = LineFramer()
         var lastError: String?
         while true {
             let bytes = pipe.fileHandleForReading.availableData
-            var remaining = bytes[...]
-            repeat {
-                let part = remaining.prefix { $0 != 10 }
-                if line.count + part.count > 65536 { discarding = true }
-                if !discarding { line.append(contentsOf: part) }
-                remaining = remaining.dropFirst(part.count)
-                if remaining.isEmpty && !bytes.isEmpty { break }
-                if !discarding, let message = await consumeEvent(line) { lastError = message }
-                discarding = false
-                line.removeAll(keepingCapacity: true)
-                remaining = remaining.dropFirst()
-            } while !remaining.isEmpty
+            for line in framer.feed(bytes) {
+                guard let event = EngineEvent(line: line) else { continue }
+                if event.type == "error" {
+                    lastError = event.message ?? "The voice engine reported an error."
+                } else if event.type == "progress" {
+                    await MainActor.run { self.applyProgress(event) }
+                }
+            }
             if bytes.isEmpty { return lastError }
         }
     }
 
-    private nonisolated func consumeEvent(_ data: Data) async -> String? {
-        guard !data.isEmpty, let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        switch event["type"] as? String {
-        case "error":
-            return event["message"] as? String ?? "The voice engine reported an error."
-        case "progress":
-            let completed = event["completed"] as? Int ?? 0
-            let total = max(event["total"] as? Int ?? 1, 1)
-            let message = event["message"] as? String ?? "Synthesizing…"
-            let fraction = max(0, min(0.99, Double(completed) / Double(total)))
-            await MainActor.run {
-                guard !self.cancellationRequested else { return }
-                self.lastProgressAt = Date()
-                self.generationProgress = max(self.generationProgress, fraction)
-                self.generationMessage = completed >= total ? "Checking the generated audio…" : message
-            }
-        default: break
-        }
-        return nil
+    private func applyProgress(_ event: EngineEvent) {
+        guard !cancellationRequested else { return }
+        let completed = event.completed ?? 0
+        let total = max(event.total ?? 1, 1)
+        let fraction = max(0, min(0.99, Double(completed) / Double(total)))
+        lastProgressAt = Date()
+        generationProgress = max(generationProgress, fraction)
+        generationMessage = completed >= total ? "Checking the generated audio…" : event.message ?? "Synthesizing…"
     }
 
     nonisolated static func makeEngineProcess(executable: URL, arguments: [String])
@@ -858,6 +930,7 @@ final class WorkspaceStore: ObservableObject {
         cancellationDeadline?.cancel()
         cancellationDeadline = nil
         activeProcess = nil
+        renderingWarm = false
         lastProgressAt = nil
         cancellationRequested = false
         isGenerating = false
@@ -874,7 +947,11 @@ final class WorkspaceStore: ObservableObject {
         guard isGenerating, !cancellationRequested else { return }
         cancellationRequested = true
         generationMessage = "Cancelling…"
-        if let activeProcess { stopWorker(activeProcess) }
+        if renderingWarm {
+            engineWorker.cancel()
+        } else if let activeProcess {
+            stopWorker(activeProcess)
+        }
     }
 
     // A model call can delay Python's signal handler. Only escalate a user

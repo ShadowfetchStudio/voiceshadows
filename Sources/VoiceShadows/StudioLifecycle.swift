@@ -65,6 +65,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             alert.buttons[1].hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
+        // Free the model now. The engine would also exit when the app's lifeline closes.
+        store?.shutDownEngine()
         return .terminateNow
     }
 }

@@ -137,6 +137,8 @@ struct SpeechView: View {
         } message: {
             Text("The sample will replace your draft. Save any text you want to keep first with ⌘S.")
         }
+        // Load the voice model while the script is written, if the engine is kept loaded.
+        .onAppear { store.prewarmEngine() }
     }
 
     static func durationEstimate(words: Int, speed: Double) -> String {

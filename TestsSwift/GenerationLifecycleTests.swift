@@ -3,20 +3,82 @@ import Foundation
 import Testing
 @testable import VoiceShadows
 
-/// Exercises the real process and pipes with a tiny worker and synthetic local audio.
-@MainActor private struct GenerationFixture {
+/// Speaks the warm worker protocol for a test. In `--serve` mode it runs worker.sh once per
+/// render request, the way the real engine runs one synthesis, and forwards its JSON lines
+/// tagged with the request id. Otherwise it runs worker.sh directly as a one-shot engine.
+/// Each warm launch appends its process id to launches.log.
+let fakeEngineAdapter = #"""
+#!/usr/bin/env python3
+import json, os, queue, signal, subprocess, sys, threading
+here = os.path.dirname(os.path.abspath(__file__))
+shell = os.path.join(here, "worker.sh")
+if "--serve" not in sys.argv:
+    os.execv(shell, [shell] + sys.argv[1:])
+with open(os.path.join(here, "launches.log"), "a") as log:
+    log.write(f"{os.getpid()}\n")
+out_lock, state_lock = threading.Lock(), threading.Lock()
+state = {"id": None, "child": None}
+requests = queue.SimpleQueue()
+def emit(event):
+    with out_lock:
+        sys.stdout.write(json.dumps(event) + "\n")
+        sys.stdout.flush()
+def read():
+    for line in sys.stdin.buffer:
+        message = json.loads(line)
+        if message["type"] == "render":
+            requests.put(message)
+        elif message["type"] == "cancel":
+            with state_lock:
+                if state["id"] == message["id"] and state["child"]:
+                    state["child"].send_signal(signal.SIGTERM)
+    os._exit(130)
+threading.Thread(target=read, daemon=True).start()
+emit({"type": "ready", "protocol": 1, "pid": os.getpid()})
+while True:
+    message = requests.get()
+    child = subprocess.Popen([shell, "--reference", message["reference"], "--output", message["output"]],
+                             stdout=subprocess.PIPE)
+    with state_lock:
+        state.update(id=message["id"], child=child)
+    for raw in child.stdout:
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            event["id"] = message["id"]
+            emit(event)
+    code = child.wait()
+    with state_lock:
+        state.update(id=None, child=None)
+    status = "ok" if code == 0 else "cancelled" if code in (130, 143, -15) else "error"
+    emit({"type": "done", "id": message["id"], "status": status})
+"""#
+
+/// Exercises the real process and pipes with a tiny worker and synthetic local audio, through the
+/// warm worker or a process per render.
+@MainActor struct GenerationFixture {
     let store: WorkspaceStore
     let voice: VoiceReference
     var source: URL { store.audioURL(for: voice) }
     var registry: URL { store.dataRoot.appendingPathComponent("library.json") }
+    var launchLog: URL { store.runtimeDir.appendingPathComponent("venv/bin/launches.log") }
+    var warmLaunches: Int {
+        ((try? String(contentsOf: launchLog, encoding: .utf8)) ?? "").split(separator: "\n").count
+    }
 
-    init(worker: String) async throws {
+    init(warm: Bool, worker: String, defaults: UserDefaults = .standard) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vs-worker-\(UUID())")
-        store = WorkspaceStore(root: root)
+        store = WorkspaceStore(locations: .checkout(root), defaults: defaults)
+        store.keepsEngineLoaded = warm
         await store.openLibrary()
         try #require(store.libraryReady)
         let executable = store.runtimeDir.appendingPathComponent("venv/bin/python")
         try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fakeEngineAdapter.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let shell = executable.deletingLastPathComponent().appendingPathComponent("worker.sh")
         let script = """
         #!/bin/sh
         set -eu
@@ -29,8 +91,8 @@ import Testing
         done
         \(worker)
         """
-        try script.write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        try script.write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
         voice = VoiceReference(id: UUID(), name: "Test", audioFilename: "tone.wav", transcript: "A test phrase.",
             source: .imported, duration: 4, sampleRate: 48000, channels: 1, peakDb: -6, rmsDb: -9,
             clipped: false, trimStart: 0, trimEnd: 0, createdAt: Date())
@@ -45,14 +107,18 @@ import Testing
         store.engineReady = true
     }
 
-    func cleanUp() { try? FileManager.default.removeItem(at: store.projectRoot) }
+    func cleanUp() {
+        store.shutDownEngine()
+        try? FileManager.default.removeItem(at: store.projectRoot)
+    }
 
     func start() {
         store.generateSpeech(scriptText: "Test script.", settings: SynthesisSettings())
     }
 
-    func wait(until condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+    /// Returns as soon as the condition holds. The long limit only matters on a cold, loaded runner.
+    func wait(until condition: () -> Bool, limit: Duration = .seconds(30)) async throws {
+        let deadline = ContinuousClock.now + limit
         while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(condition(), "Worker timed out at \(store.generationMessage), \(store.errorBanner ?? "")")
     }
@@ -64,9 +130,9 @@ import Testing
     }
 }
 
-@MainActor @Test func generationLifecycleRejectsUnusableSuccess() async throws {
+@MainActor @Test(arguments: [false, true]) func generationLifecycleRejectsUnusableSuccess(warm: Bool) async throws {
     for worker in ["exit 0", #": > "$output""#, #"echo invalid > "$output""#] {
-        let fixture = try await GenerationFixture(worker: worker)
+        let fixture = try await GenerationFixture(warm: warm, worker: worker)
         defer { fixture.cleanUp() }
         fixture.start()
         try await fixture.wait { !fixture.store.isGenerating }
@@ -77,8 +143,8 @@ import Testing
     }
 }
 
-@MainActor @Test func generationLifecycleRetainsRecoverableAudioOnSaveError() async throws {
-    let fixture = try await GenerationFixture(worker: #"cp "$reference" "$output""#)
+@MainActor @Test(arguments: [false, true]) func generationLifecycleRetainsRecoverableAudioOnSaveError(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: #"cp "$reference" "$output""#)
     defer { fixture.cleanUp() }
     try FileManager.default.createDirectory(at: fixture.registry, withIntermediateDirectories: false)
     fixture.start()
@@ -92,8 +158,8 @@ import Testing
     #expect(store.bannerAction == .showInFinder(store.audioURL(for: clip)))
 }
 
-@MainActor @Test func generationLifecycleRejectsUnavailableSource() async throws {
-    let fixture = try await GenerationFixture(worker: #"cp "$reference" "$output""#)
+@MainActor @Test(arguments: [false, true]) func generationLifecycleRejectsUnavailableSource(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: #"cp "$reference" "$output""#)
     defer { fixture.cleanUp() }
     let store = fixture.store
     let clip = GeneratedClip(id: UUID(), referenceId: fixture.voice.id, referenceName: "Test", scriptText: "Test.",
@@ -121,8 +187,8 @@ import Testing
     try fixture.checkNoClip()
 }
 
-@MainActor @Test func generationLifecycleLateCancellationWinsOverProgressAndOutput() async throws {
-    let fixture = try await GenerationFixture(worker: """
+@MainActor @Test(arguments: [false, true]) func generationLifecycleLateCancellationWinsOverProgressAndOutput(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: """
         trap '' TERM
         echo '{"type":"progress","message":"Ready"}'
         i=0
@@ -146,8 +212,8 @@ import Testing
     #expect(store.errorBanner == nil)
 }
 
-@MainActor @Test func generationLifecycleImmediateCancellationAndRetry() async throws {
-    let fixture = try await GenerationFixture(worker: #"cp "$reference" "$output""#)
+@MainActor @Test(arguments: [false, true]) func generationLifecycleImmediateCancellationAndRetry(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: #"cp "$reference" "$output""#)
     defer { fixture.cleanUp() }
     let store = fixture.store
     fixture.start()
@@ -164,8 +230,8 @@ import Testing
     #expect(store.errorBanner == nil)
 }
 
-@MainActor @Test func generationLifecycleReadsFinalEventAndDrainsNoisyLogs() async throws {
-    let fixture = try await GenerationFixture(worker: #"""
+@MainActor @Test(arguments: [false, true]) func generationLifecycleReadsFinalEventAndDrainsNoisyLogs(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: #"""
         head -c 131072 /dev/zero >&2
         head -c 131072 /dev/zero
         echo
@@ -179,8 +245,8 @@ import Testing
     #expect(fixture.store.errorBanner?.contains("Unexpected final event") == true)
 }
 
-@MainActor @Test func retryRejectsChangedVoiceOrWords() async throws {
-    let fixture = try await GenerationFixture(worker: "exit 1")
+@MainActor @Test(arguments: [false, true]) func retryRejectsChangedVoiceOrWords(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: "exit 1")
     defer { fixture.cleanUp() }
     let store = fixture.store
     fixture.start()
@@ -193,8 +259,8 @@ import Testing
     if store.isGenerating { try await fixture.wait { !store.isGenerating } }
 }
 
-@MainActor @Test func cancellationEscalatesOnlyForStuckWorker() async throws {
-    let fixture = try await GenerationFixture(worker: """
+@MainActor @Test(arguments: [false, true]) func cancellationEscalatesOnlyForStuckWorker(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: """
         trap '' TERM
         echo '{"type":"progress","message":"Ready"}'
         i=0
@@ -214,8 +280,8 @@ import Testing
     #expect(store.statusBanner?.contains("cancelled") == true)
 }
 
-@MainActor @Test func silenceCannotBecomeSuccessfulTake() async throws {
-    let fixture = try await GenerationFixture(worker: #"cp "$reference.silent.wav" "$output""#)
+@MainActor @Test(arguments: [false, true]) func silenceCannotBecomeSuccessfulTake(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: #"cp "$reference.silent.wav" "$output""#)
     defer { fixture.cleanUp() }
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
     let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000))
@@ -229,8 +295,8 @@ import Testing
     #expect(fixture.store.errorBanner?.contains("silent") == true)
 }
 
-@MainActor @Test func progressWaitsForValidation() async throws {
-    let fixture = try await GenerationFixture(worker: """
+@MainActor @Test(arguments: [false, true]) func progressWaitsForValidation(warm: Bool) async throws {
+    let fixture = try await GenerationFixture(warm: warm, worker: """
         echo '{"type":"progress","message":"Voice clone ready.","completed":1,"total":1}'
         i=0
         while [ ! -e "$reference.go" ] && [ "$i" -lt 60 ]; do sleep 0.05; i=$((i+1)); done

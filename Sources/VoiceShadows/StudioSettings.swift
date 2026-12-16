@@ -136,6 +136,12 @@ struct EngineSetupView: View {
             }
             if store.engineReady {
                 Section {
+                    Toggle("Keep voice model loaded between renders",
+                           isOn: Binding(get: { store.keepsEngineLoaded }, set: { store.setKeepsEngineLoaded($0) }))
+                } footer: {
+                    Text("Later renders start without reloading the model. While loaded it uses several gigabytes of memory. It unloads after five minutes without a render, or sooner when macOS needs memory.")
+                }
+                Section {
                     DisclosureGroup("Setup instructions", isExpanded: $showSetup) {
                         setupSteps
                     }
