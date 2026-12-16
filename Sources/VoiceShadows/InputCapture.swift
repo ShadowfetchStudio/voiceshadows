@@ -37,6 +37,23 @@ struct InputMeter: Sendable {
     }
 }
 
+/// Hands one buffer to an AVAudioConverter input block, then reports no data. The converter calls
+/// the block synchronously inside `convert(to:error:withInputFrom:)`, under the capture lock. The
+/// macOS 26 SDK marks that block `@Sendable` and the macOS 27 SDK does not, so the state lives in
+/// a box that compiles the same way, without warnings, against both.
+private final class OneShotInput: @unchecked Sendable {
+    private var buffer: AVAudioPCMBuffer?
+
+    init(_ buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
+    }
+
+    func take() -> AVAudioPCMBuffer? {
+        defer { buffer = nil }
+        return buffer
+    }
+}
+
 /// The input tap runs on an audio thread. Everything mutable, including the
 /// converter and WAV writer, is private and protected by the same lock.
 final class InputCapture: @unchecked Sendable {
@@ -106,13 +123,12 @@ final class InputCapture: @unchecked Sendable {
                 converted.frameLength = 0
                 if resample {
                     var error: NSError?
-                    var supplied = false
+                    let input = OneShotInput(buffer)
                     let status = converter.convert(to: converted, error: &error) { _, state in
-                        if supplied {
+                        guard let buffer = input.take() else {
                             state.pointee = .noDataNow
                             return nil
                         }
-                        supplied = true
                         state.pointee = .haveData
                         return buffer
                     }

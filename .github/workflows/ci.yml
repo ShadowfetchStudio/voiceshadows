@@ -16,13 +16,24 @@ concurrency:
 jobs:
   check:
     # The app targets macOS 15 and uses macOS 26 SDK features behind availability checks.
-    runs-on: macos-26
+    # Build with both toolchains: macos-26 has Xcode 26 (Swift 6.3, macOS 26 SDK) and xcode-27
+    # matches development (Xcode 27.1, Swift 6.4). Their synthesized initializers and SDK
+    # Sendable annotations differ, so code that compiles on one can fail on the other.
+    name: Tests and release build (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Show toolchain
         run: |
+          if [ "${{ matrix.runner }}" = xcode-27 ] && [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          fi
           sw_vers
           xcodebuild -version
           swift --version

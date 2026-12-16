@@ -25,9 +25,16 @@ struct EngineEvent: Sendable, Equatable {
 /// Splits a byte stream into newline-delimited lines without retaining unbounded model log
 /// lines: a line over `limit` bytes is skipped. EOF also ends a final unterminated line.
 struct LineFramer {
-    var limit = 65536
+    var limit: Int
     private var line = Data()
     private var discarding = false
+
+    // Explicit, because the synthesized initializers differ between toolchains: Swift 6.4 adds an
+    // internal init(limit:), while Swift 6.3 (Xcode 26) makes the memberwise initializer private
+    // because of the private properties and offers only init().
+    init(limit: Int = 65536) {
+        self.limit = limit
+    }
 
     /// Returns the lines completed by `bytes`. Pass empty data at EOF.
     mutating func feed(_ bytes: Data) -> [Data] {
