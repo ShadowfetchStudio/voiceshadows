@@ -68,16 +68,23 @@ struct ReferenceMix {
 }
 
 extension WorkspaceStore {
+    nonisolated static let minimumSampleRate = 8000.0
+
     /// Opens audio for reading, rejecting files AVAudioFile can open but not decode. Its seek and
     /// read raise Objective-C exceptions, which end the app, when there is no converter from the
     /// file's format to its processing format (64-bit integer PCM, thousands of channels). A zero
-    /// sample rate would make every duration infinite.
+    /// sample rate would make every duration infinite, and sub-8 kHz headers are nonsensical for speech.
     nonisolated static func openAudio(_ url: URL) throws -> AVAudioFile {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         guard format.sampleRate.isFinite, format.sampleRate >= 1, format.channelCount > 0, file.length >= 0,
               AVAudioConverter(from: file.fileFormat, to: format) != nil else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        guard format.sampleRate >= minimumSampleRate else {
+            throw NSError(domain: "VoiceShadows", code: 21, userInfo: [
+                NSLocalizedDescriptionKey: "Sample rate is below 8 kHz (\(Int(format.sampleRate)) Hz). Export the audio at 16–48 kHz WAV."
+            ])
         }
         return file
     }

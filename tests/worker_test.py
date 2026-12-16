@@ -125,8 +125,10 @@ def test_worker_reports_errors_and_keeps_serving():
             events, done = worker.until_done(1)
             assert done["status"] == "error", done
             assert {"type": "error", "id": 1, "message": "Synthetic failure"} in events, events
-            # A malformed request and a request without paths must not stop the worker.
+            # A malformed request, an unhashable id, and a request without paths must not stop the worker.
             worker.process.stdin.write(b"not json\n")
+            worker.send({"type": "render", "id": []})
+            worker.send({"type": "cancel", "id": {"bad": 1}})
             worker.send({"type": "render", "id": 2})
             events, done = worker.until_done(2)
             assert done["status"] == "error" and "missing" in events[-1]["message"], (events, done)

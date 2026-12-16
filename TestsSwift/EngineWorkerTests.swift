@@ -200,6 +200,26 @@ private func processExists(_ pid: Int32) -> Bool {
     try await waitForExit(pid, fixture: fixture)
 }
 
+@MainActor @Test func shutDownBeforeFirstEventNeverRespawnsAWorker() async throws {
+    let fixture = try await GenerationFixture(warm: true, worker: """
+        i=0
+        while [ "$i" -lt 100 ]; do sleep 0.05; i=$((i+1)); done
+        cp "$reference" "$output"
+        """)
+    defer { fixture.cleanUp() }
+    let store = fixture.store
+    fixture.start()
+    try await fixture.wait { store.engineWorker.processIdentifier != nil }
+    let pid = try #require(store.engineWorker.processIdentifier)
+    store.shutDownEngine()
+    try await fixture.wait { !store.isGenerating }
+    #expect(fixture.warmLaunches == 1, "shutDown must not retry the render on a brand-new worker")
+    #expect(!store.engineWorker.isRunning)
+    #expect(!store.engineLoaded)
+    try fixture.checkNoClip()
+    try await waitForExit(pid, fixture: fixture)
+}
+
 @MainActor @Test func modelLoadsOnlyWhenGenerateIsPressed() async throws {
     let fixture = try await GenerationFixture(warm: true, worker: copiesReference)
     defer { fixture.cleanUp() }

@@ -65,7 +65,9 @@ private func wavFile(rate: UInt32 = 48000, channels: UInt16 = 1, bits: UInt16 = 
 /// (a zero sample rate). Each must be turned away with an ordinary error. A sound file of the
 /// same shape still imports.
 @Test(arguments: [("64-bit", wavFile(bits: 64), false), ("65535 channels", wavFile(channels: 65535, frames: 65535), false),
-                  ("zero rate", wavFile(rate: 0), false), ("16-bit", wavFile(), true)])
+                  ("zero rate", wavFile(rate: 0), false), ("1 Hz rate", wavFile(rate: 1, frames: 100), false),
+                  ("4 kHz rate", wavFile(rate: 4000, frames: 4000), false),
+                  ("8 kHz rate", wavFile(rate: 8000, frames: 8000), true), ("16-bit", wavFile(), true)])
 func importRejectsAudioItCannotDecode(label: String, contents: Data, imports: Bool) throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vs-import-\(UUID())")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -77,7 +79,7 @@ func importRejectsAudioItCannotDecode(label: String, contents: Data, imports: Bo
     let dest = library.appendingPathComponent("import.wav")
     if imports {
         let (analysis, _, _) = try WorkspaceStore.prepareImport(from: source, to: dest)
-        #expect(analysis.duration == 1 && analysis.sampleRate == 48000 && analysis.channels == 1)
+        #expect(analysis.duration == 1 && analysis.sampleRate >= 8000 && analysis.channels == 1)
         #expect(try Waveform.peaks(url: dest).count == 320)
     } else {
         #expect(throws: (any Error).self) { try WorkspaceStore.prepareImport(from: source, to: dest) }

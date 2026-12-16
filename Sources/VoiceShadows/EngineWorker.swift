@@ -275,6 +275,9 @@ final class EngineWorker {
     /// Closes the lifeline. The engine exits; a render in progress ends as cancelled.
     func shutDown() {
         stopWhenIdle = false
+        pending?.cancelled = true
+        escalation?.cancel()
+        escalation = nil
         if let instance { stop(instance, force: false) }
     }
 
@@ -395,7 +398,8 @@ final class EngineWorker {
             if let error = dispatch() { request.continuation.resume(throwing: error) }
             return
         }
-        finish(Outcome(exitCode: status, engineError: request.engineError, diagnostics: source.diagnostics.text))
+        let code: Int32 = request.cancelled && status == 0 ? 130 : status
+        finish(Outcome(exitCode: code, engineError: request.engineError, diagnostics: source.diagnostics.text))
     }
 
     private func finish(_ outcome: Outcome) {

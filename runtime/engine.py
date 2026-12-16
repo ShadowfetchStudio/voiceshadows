@@ -888,13 +888,16 @@ class Worker:
         if not isinstance(message, dict):
             return
         kind, ident = message.get("type"), message.get("id")
+        if not isinstance(ident, int) or isinstance(ident, bool):
+            print("VoiceShadows: ignored a request with an invalid id.", file=sys.stderr)
+            return
         if kind == "render":
             with self.lock:
                 self.queued.add(ident)
             self.requests.put(message)
         elif kind == "cancel":
             with self.lock:
-                if ident is not None and ident == self.current:
+                if ident == self.current:
                     _thread.interrupt_main()
                 elif ident in self.queued:
                     # Answer at once. The main thread may be busy loading the model.
@@ -916,7 +919,8 @@ class Worker:
                         self.receive(line)
         except (OSError, ValueError):
             pass
-        stop_after_parent_exit()
+        finally:
+            stop_after_parent_exit()
 
     def run(self) -> None:
         while True:
