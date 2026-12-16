@@ -4,7 +4,11 @@
 
 - Keep the voice model loaded between renders. Only the first render loads it; nothing loads until you press Generate. Through the app, later renders of a short line took 1.0 s instead of 2.3 s with 8-bit weights and 1.5–1.6 s instead of 12–13 s with bf16 on this Mac. The same seed still gives the same take. The model unloads after five idle minutes, on memory pressure, when the engine changes and at quit. Turn it off in Settings → Voice Engine.
 - Autosave the Create Speech script, settings and voice, and restore them after a crash or quit. Saving the script, the new Clear button or Don’t Save removes the draft. Quitting asks about the script only when the draft couldn’t be saved.
-- Run the tests, the Python checks that need no model and a warnings-as-errors build in GitHub Actions. Polling test deadlines allow 30 seconds on slow machines.
+- Run the tests, the Python checks that need no model and a warnings-as-errors build in GitHub Actions, on both Xcode 26 (`macos-26`) and Xcode 27 (`xcode-27`). The package now compiles the same way with Swift 6.3 and 6.4. Polling test deadlines allow 30 seconds on slow machines.
+- Turn away audio that opens but can’t be decoded. Importing a WAV with 64-bit integer samples or thousands of channels used to quit the app, and a WAV with a zero sample rate imported with an infinite length that then stopped every library save.
+- Finish a render as soon as the engine exits, even if a process it started still holds its output. Before, the render and Cancel waited for that process; with the model kept loaded, a crash went unnoticed the same way. One-shot renders no longer block threads of the shared Swift concurrency pool.
+- Say when a render failed because the disk holding the take is full. libsndfile reported it only as “System error.”
+- Keep a draft this version can’t read, damaged or saved by a newer VoiceShadows, as `CreateSpeechDraft-unreadable.json` instead of overwriting it.
 
 ## 1.8.0 — 2026-12-15
 

@@ -407,7 +407,25 @@ def test_soft_output_edges():
     print("[PASS] Soft generated onsets and endings with and without padding")
 
 
+def test_full_disk_is_named():
+    """libsndfile reports a full disk as "System error.". The render error must say what to do."""
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "take.wav"
+        assert "free disk space" in engine.describe_error(OSError(28, "No space left on device"), output)
+        assert engine.describe_error(RuntimeError("System error."), output) == "System error."
+        real = engine.shutil.disk_usage
+        engine.shutil.disk_usage = lambda path: SimpleNamespace(total=2**30, used=2**30 - 2**20, free=2**20)
+        try:
+            message = engine.describe_error(RuntimeError("System error."), output)
+        finally:
+            engine.shutil.disk_usage = real
+        assert "free disk space" in message and Path(tmp).name in message, message
+        assert engine.describe_error(ValueError("Bad request."), None) == "Bad request."
+    print("PASS: a full output disk is named in the render error")
+
+
 if __name__ == "__main__":
+    test_full_disk_is_named()
     test_engine_finishes_cleanly_while_app_holds_lifeline()
     test_engine_exits_when_app_disappears()
     test_tempo()

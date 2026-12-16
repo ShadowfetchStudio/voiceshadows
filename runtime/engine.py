@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import redirect_stdout
+import errno
 import gc
 import json
 import math
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -560,6 +562,26 @@ def render_chunk(results, index, speed):
     return master_output_chunk(samples, EXPORT_SAMPLE_RATE)
 
 
+LOW_DISK_BYTES = 64 * 2**20
+
+
+def describe_error(error: BaseException, output: Path | None = None) -> str:
+    """The message for a failed render. A full disk shows up from libsndfile only as "System
+    error.", so name it whenever the write failed for lack of space or the output folder is
+    nearly full."""
+    message = str(error) or type(error).__name__
+    full = getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT)
+    if not full and output is not None:
+        try:
+            full = shutil.disk_usage(output.parent).free < LOW_DISK_BYTES
+        except OSError:
+            pass
+    if full:
+        return (f"There isn’t enough free disk space to save the take in “{output.parent.name if output else 'the output folder'}”. "
+                "Free some space and try again.")
+    return message
+
+
 def release_memory() -> None:
     """Return MLX's cached buffers to the system between renders. Weights stay loaded."""
     gc.collect()
@@ -895,14 +917,16 @@ class Worker:
         finished = False
         try:
             REQUEST_ID = ident
+            request = None
             try:
                 status = "error"
-                self.render(request_arguments(message, self.runtime_dir), self.models)
+                request = request_arguments(message, self.runtime_dir)
+                self.render(request, self.models)
                 status = "ok"
             except KeyboardInterrupt:
                 status = "cancelled"
             except Exception as error:
-                emit("error", message=str(error) or type(error).__name__)
+                emit("error", message=describe_error(error, getattr(request, "output", None)))
             with self.lock:
                 self.current = None
             REQUEST_ID = None
@@ -968,7 +992,7 @@ def main() -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as error:
-        emit("error", message=str(error) or type(error).__name__)
+        emit("error", message=describe_error(error, args.output))
         return 1
     return 0
 
