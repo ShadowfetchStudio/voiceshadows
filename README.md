@@ -2,9 +2,17 @@
 
 A local voice-cloning text-to-speech studio for Apple silicon Macs. Record or import a short reference of a voice, trim it and check its transcript, then write a script: VoiceShadows speaks it in that voice and saves a 48 kHz, 24-bit mono WAV. Speech is generated with Qwen3-TTS 1.7B Base and MLX Audio. Recording, transcription and generation run on your Mac. Only the one-time engine setup goes online, to download the Python packages and model weights.
 
-Current version: **1.9.0** (build 11). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
+Current version: **1.9.1** (build 12). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
 
-[1.9 Crucible release check](.ai-learning/CRUCIBLE_2026-12-16.md) · [1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+[1.9.1 Crucible Round 2 check](.ai-learning/CRUCIBLE_2026-12-16_R2.md) · [1.9 Crucible release check](.ai-learning/CRUCIBLE_2026-12-16.md) · [1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
+
+## What's new in 1.9.1
+
+- On-device transcription can now be canceled with an inline **Cancel** button or **⌘.**, and times out cleanly after 90 seconds instead of stalling.
+- Fixed a warm-engine shutdown race that could respawn a second engine worker, hardened Python worker JSON request validation, and rejected sub-8 kHz audio imports.
+- Long-script word and character counting now runs in a single zero-allocation pass (35× faster on 50,000-character scripts).
+- Removed the unneeded JIT entitlement (`allow-unsigned-executable-memory`) from the Swift host app and added secure `--timestamp` signing to `scripts/build-app.sh`.
+- The unsaved-library banner now exposes the underlying save error to VoiceOver.
 
 ## What's new in 1.9
 
@@ -34,12 +42,12 @@ You need:
 - [uv](https://docs.astral.sh/uv/), which the engine setup uses to install Python and its packages
 - an internet connection and about 5 GB of free space for the one-time engine setup
 
-**1. Get the source.** Download `VoiceShadows-1.9.0-source.tar.gz` and `SHA256SUMS` from the [1.9.0 release](https://github.com/ShadowfetchStudio/voiceshadows/releases/tag/v1.9.0), then check and unpack them:
+**1. Get the source.** Download `VoiceShadows-1.9.1-source.tar.gz` and `SHA256SUMS` from the [1.9.1 release](https://github.com/ShadowfetchStudio/voiceshadows/releases/tag/v1.9.1), then check and unpack them:
 
 ```bash
 shasum -a 256 -c SHA256SUMS
-tar -xzf VoiceShadows-1.9.0-source.tar.gz
-cd VoiceShadows-1.9.0
+tar -xzf VoiceShadows-1.9.1-source.tar.gz
+cd VoiceShadows-1.9.1
 ```
 
 Or clone the repository with `git clone https://github.com/ShadowfetchStudio/voiceshadows.git` and `cd voiceshadows`.
@@ -148,7 +156,7 @@ If a WAV is missing at launch, VoiceShadows keeps the saved information. A missi
 | Record / Stop and save | ⌘R |
 | Check microphone | ⌥⌘R |
 | Generate speech | ⌘Return |
-| Cancel generation | ⌘. |
+| Cancel generation or transcription | ⌘. |
 | Play or pause the selected clip or voice segment | Space |
 | Back / forward 5 seconds, pause | J / L, K |
 | Remove selected clip or voice | ⌘Delete |

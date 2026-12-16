@@ -71,3 +71,7 @@ On b960380, which only changes the wording of low-disk errors:
 ## 1.9.0 release prep · 2026-12-16 · branch release/1.9.0
 
 `scripts/check.sh` on the release code (836a7f1 plus the version bump, under the heavy lock, build products in scratch) passed 123 Swift tests in 45.2 s (4 opt-in skipped), 20 stress checks, 7 worker checks and the release build with `-warnings-as-errors`, with 0 warnings. No model was loaded. Hosted CI passed on both runners at 836a7f1 (run 49881429828, 123 tests each).
+
+## 1.9.1 release · 2026-12-16 · branch main (Crucible Round 2)
+
+Crucible Round 2 code (`4cd1300`) passed `scripts/check.sh` (129 Swift tests, 21 Python stress checks, 7 Python worker checks, release build with `-warnings-as-errors` and 0 warnings), Thread Sanitizer (57 tests, 0 reports), Address Sanitizer (129 tests, 0 reports), and bounded real-model smoke (`tests/model_smoke.py`, bf16, `1.478 s` 48 kHz mono PCM24). Release build `1.9.1 (build 12)` verified with `codesign --verify --deep --strict`, hardened runtime, secure `--timestamp`, and no `allow-unsigned-executable-memory` entitlement.

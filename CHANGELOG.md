@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.9.1 — 2026-12-16
+
+- Fix a warm-engine shutdown race where shutting down before the worker’s first event respawned a second engine process.
+- Add cooperative cancellation (inline Cancel button and ⌘.), a 90-second timeout and thread-safe state handling to on-device transcription, canceling cleanly on voice deletion or app quit.
+- Eliminate per-keystroke heap allocations when counting words and characters in long scripts using single-pass `TextMetrics` (35× faster on 50,000-character scripts in Release builds).
+- Reject audio files with sample rates below 8 kHz with an actionable message, and guard `AudioPlayer.seek` against non-finite values.
+- Validate JSON request IDs in the Python engine worker so unhashable IDs cannot crash the stdin reader thread, and ensure parent-exit cleanup always runs.
+- Remove the unneeded `com.apple.security.cs.allow-unsigned-executable-memory` entitlement from the Swift app and add secure `--timestamp` signing for non-ad-hoc builds in `scripts/build-app.sh`.
+- Expose the underlying library save error to VoiceOver on the unsaved-library banner. See the [Crucible Round 2 release check](.ai-learning/CRUCIBLE_2026-12-16_R2.md).
+
 ## 1.9.0 — 2026-12-16
 
 - Keep the voice model loaded between renders. Only the first render loads it; nothing loads until you press Generate. Through the app, later renders of a short line took 1.0 s instead of 2.3 s with 8-bit weights and 1.5–1.6 s instead of 12–13 s with bf16 on a 24 GB Apple silicon Mac. The same seed still gives the same take. The model unloads after five idle minutes, on memory pressure, when the engine changes and at quit. Turn it off in Settings → Voice Engine.

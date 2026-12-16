@@ -1,3 +1,9 @@
+# VoiceShadows 1.9.1 build 12 · release · 2026-12-16
+
+Fast-forward merged `crucible/2026-12-16-r2` into `main` and bumped version to `1.9.1` (build `12`). Source-only release matching `v1.9.0`: assets are `VoiceShadows-1.9.1-source.tar.gz` (`git archive --format=tar.gz --prefix=VoiceShadows-1.9.1/ v1.9.1`) and `SHA256SUMS`. Installed updated `1.9.1 (12)` app bundle to `/Applications/VoiceShadows.app` with hardened runtime, secure `--timestamp`, and without the unneeded JIT entitlement.
+
+Next: monitor hosted CI on `main` (`macos-26` + `xcode-27`), Developer ID signing and notarization, and the remaining human VoiceOver, hardware, and 8 GB/16 GB checks.
+
 # Crucible Round 2 · branch crucible/2026-12-16-r2 · 2026-12-16
 
 Start with [the Round 2 certification report](CRUCIBLE_2026-12-16_R2.md). Release Quality score: 69 of 80 points scored (Workflow pending, up from 63/80 in Round 1). Readiness is conditional. Branch is not pushed; version remains 1.9.0 build 11; `CRUCIBLE_2026-12-16.md` preserved untouched.
