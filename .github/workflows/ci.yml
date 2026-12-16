@@ -1,0 +1,43 @@
+# Swift tests, the Python checks that need no model or weights, and a warnings-as-errors
+# release build: the same steps as scripts/check.sh without --model. No secrets are used.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # The app targets macOS 15 and uses macOS 26 SDK features behind availability checks.
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python environment without the model
+        # Only the audio packages the checks import, at the versions setup.sh pins.
+        # MLX, mlx-audio and the weights are not installed; checks that need them skip.
+        run: |
+          python -m venv .runtime/venv
+          grep -E '^(numpy|scipy|soundfile|imageio-ffmpeg)==' runtime/requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          .runtime/venv/bin/python -m pip install --disable-pip-version-check -r "$RUNNER_TEMP/requirements.txt"
+
+      - name: Tests and release build
+        run: ./scripts/check.sh

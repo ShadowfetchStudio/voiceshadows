@@ -352,7 +352,7 @@ private let passage = CalibrationScript.all[1]
     let good = root.appendingPathComponent("good.wav")
     try writeWAV(good, seconds: 6)
     store.importAudioFiles([root.appendingPathComponent("missing.wav"), good])
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + .seconds(30)
     while store.references.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
     #expect(store.references.count == 1)
     #expect(store.errorBanner?.contains("missing.wav") == true)

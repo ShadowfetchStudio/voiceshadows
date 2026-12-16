@@ -60,7 +60,7 @@ import Testing
     LaunchTrace.append("window\n", to: url.path)
     LaunchTrace.append("library\n", to: url.path)
     LaunchTrace.append("menu\n", to: url.path)
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + .seconds(30)
     let expected = "window\nlibrary\nmenu\n"
     while ContinuousClock.now < deadline {
         if (try? String(contentsOf: url, encoding: .utf8)) == expected { return }
