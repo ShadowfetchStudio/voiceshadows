@@ -358,3 +358,50 @@ private let passage = CalibrationScript.all[1]
     #expect(store.errorBanner?.contains("missing.wav") == true)
     #expect(store.errorBanner?.contains("1 of 2") == true)
 }
+
+/// Hardware news arrives in bursts: a hub drops every device, the system reports a
+/// configuration change for the same event, the device comes back and drops again. The first
+/// report ends the take and keeps its audio. The rest change nothing, a late Stop is harmless,
+/// and a new take on the replacement microphone isn't ended by the old device's news.
+@MainActor @Test func burstsOfDeviceNewsEndTheTakeOnceAndSpareTheNextOne() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("take-\(UUID()).wav")
+    let next = FileManager.default.temporaryDirectory.appendingPathComponent("take-\(UUID()).wav")
+    defer { for file in [url, next] { try? FileManager.default.removeItem(at: file) } }
+    let recorder = AudioRecorder(observeDevices: false)
+    let usb = AudioInputDevice(id: 4242, name: "USB Mic")
+    let builtIn = AudioInputDevice(id: 77, name: "MacBook Microphone")
+    recorder.applyDeviceList([builtIn, usb], defaultID: 77)
+    recorder.selectedInputId = usb.id
+    let capture = try InputCapture(format: tone(seconds: 0).format, destination: url)
+    recorder.begin(capture: capture, url: url, script: passage, device: usb.id)
+    capture.consume(tone(seconds: 0.5))
+    recorder.updateMeter()
+
+    recorder.applyDeviceList([], defaultID: 0)
+    let message = recorder.permissionError
+    recorder.handleConfigurationChange()
+    recorder.applyDeviceList([builtIn, usb], defaultID: 77)
+    recorder.applyDeviceList([builtIn], defaultID: 77)
+    recorder.updateMeter(now: .now + .seconds(5))
+    #expect(recorder.stopRecording() == nil, "Stop after the take already ended")
+
+    #expect(!recorder.isRecording)
+    #expect(recorder.interruptedTake == url)
+    #expect(message?.contains("USB Mic was disconnected") == true)
+    #expect(recorder.permissionError == message)
+    #expect(recorder.selectedInputId == builtIn.id)
+    #expect(abs(try WorkspaceStore.analyzeWAV(at: url).duration - 0.5) < 0.01)
+
+    // A fresh take on the built-in microphone. News about the USB device doesn't touch it.
+    recorder.interruptedTake = nil
+    let second = try InputCapture(format: tone(seconds: 0).format, destination: next)
+    recorder.begin(capture: second, url: next, script: passage, device: builtIn.id)
+    second.consume(tone(seconds: 0.25))
+    recorder.updateMeter()
+    recorder.applyDeviceList([builtIn, usb], defaultID: 77)
+    recorder.applyDeviceList([builtIn], defaultID: 77)
+    #expect(recorder.isRecording)
+    #expect(recorder.interruptedTake == nil)
+    #expect(recorder.stopRecording() == next)
+    #expect(abs(try WorkspaceStore.analyzeWAV(at: next).duration - 0.25) < 0.01)
+}
