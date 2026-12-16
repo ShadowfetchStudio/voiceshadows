@@ -41,10 +41,10 @@ private final class AtomicFlag: @unchecked Sendable {
 @Test func transcriptionTimeoutCancelsStalledDriverAndIgnoresLateCallbacks() async throws {
     let driverCancelled = AtomicFlag()
     let lateEmitter = AtomicFlag()
+    var sendLateResult: (@Sendable () -> Void)?
     do {
         _ = try await OnDeviceTranscriber.run(timeout: .milliseconds(60)) { emit in
-            Task.detached {
-                try? await Task.sleep(for: .milliseconds(120))
+            sendLateResult = {
                 emit(.success(.init(text: "late words", firstTimestamp: 0.5, isFinal: true)))
                 lateEmitter.set()
             }
@@ -56,8 +56,10 @@ private final class AtomicFlag: @unchecked Sendable {
         #expect(error.localizedDescription.contains("timed out"))
     }
     #expect(driverCancelled.value)
-    // Allow the late callback to fire and verify it does not crash or double-resume.
-    try await Task.sleep(for: .milliseconds(100))
+    // Deliver from another task strictly after timeout and await its completion.
+    // A fixed sleep can return before the emitter runs on a busy host.
+    let callback = try #require(sendLateResult)
+    await Task.detached { callback() }.value
     #expect(lateEmitter.value)
 }
 

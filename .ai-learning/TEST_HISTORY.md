@@ -1,5 +1,7 @@
 # Test history
 
+The Xcode 27 runner missed a late speech callback because the test relied on two fixed sleeps. The regression now delivers the late result on another task after the real timeout and awaits its completion. The timeout, cancellation and callback assertions remain. The focused test and full check script passed locally. No binary change.
+
 **VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
 
 Run `swift scripts/promote.swift --test` to repeat publication checks. The immediate restart regression failed before repair and passed in build 14, including ten consecutive focused reruns. Both serial sanitizer runs passed 19 focused tests each. The 1,000-swap trial and rejection cases passed.
