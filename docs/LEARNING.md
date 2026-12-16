@@ -250,3 +250,13 @@ The first meter text merged with the timer and lost its label. Put the label in 
 ### 1.8 · Verify a spoken value, not just a label
 
 The live setup selector showed 8-bit while the accessible preview said only “Setup command”. Include the actual command in its label. Verified automatic and 8-bit previews on the installed app. Both full suites passed 94 Swift cases with endurance skipped, 20 Python stress checks and bf16 synthesis. The first suite also used 8-bit in the portable workflow. Do not interpret the initial worker timeout as resolved without a controlled reproduction. Record room conditions and speaker bleed for future mic checks.
+
+### Unreleased · Warm engine, draft autosave and CI
+
+Every render started Python and loaded the model again. A warm worker now serves renders over the existing pipe with request ids and a `done` event per request. A probe before the change showed that loading draws 732 values from MLX's global key, so a cached model that is only seeded before generating would change seeded takes. Replaying those draws made warm, fresh and 1.8 takes byte-identical. Through the app, a later 8-bit render of one short line took 1.0 s instead of 2.3 s, and bf16 1.5–1.6 s instead of 12–13 s. An idle worker holds 3.2 GB (8-bit) or 4.6 GB (bf16) until five idle minutes, memory pressure, an engine change or quit. Ten lifecycle tests now run against both paths with a fake engine that speaks the protocol, plus eleven worker tests and seven Python protocol checks.
+
+Drafts lived only in memory. The script, settings and voice are now saved atomically a second after typing stops, on resign and at quit, and restored at launch. A draft never replaces a later one. Six tests cover debounce, restore, flush on resign and quit, explicit save and clear, ordering and a failed write. The quit question remains only when autosave fails.
+
+CI runs `scripts/check.sh` on macOS without the model. It has not run on GitHub yet. Fixed five-second polling limits became 30 seconds.
+
+Score impact for the ShadowCode review, pending a full five-job review: performance (measured above), reliability (crash recovery of drafts, worker restart) and workflow (no save question at a normal quit). Next useful checks: 8 GB memory pressure, cancel during bf16 loading, first CI run.

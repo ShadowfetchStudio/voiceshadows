@@ -7,3 +7,6 @@
 5. Measure per-chunk timing across both model sizes before tuning the 90-second guidance. Exercise quit during blocked inference.
 6. Test Next Take with natural pauses and varied speeds. Check whether users need phrase alignment beyond proportional position.
 7. Developer ID signing, notarization and a third-party license notice file.
+8. Watch the first GitHub Actions run (KNOWN_ISSUES 7) and pin the runner image or toolchain if needed.
+9. On an 8 GB Mac, observe the warm worker under real memory pressure and decide whether the default idle timeout should depend on memory size. Try cancel during bf16 model loading.
+10. Run the ShadowCode product review for the first batch (workflow, reliability and performance evidence is in PERFORMANCE_BASELINE and docs/LEARNING.md; all scores pending).

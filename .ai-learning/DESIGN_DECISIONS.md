@@ -35,3 +35,10 @@
 ## 1.7 · 2026-12-15
 
 Use manual UTF-8 export and a quit reminder. A late render should leave newer text in view. [Review](../docs/1.7-REVIEW.md)
+
+## Unreleased · Warm engine and draft autosave
+
+- Keep the one-shot path behind a setting instead of removing it. It is the low-memory choice and keeps the CLI and model smoke behavior identical.
+- Cancel in process and keep the model; fall back to killing the worker after two seconds. Replaying load-time RNG draws keeps seeds reproducible, verified byte for byte.
+- Prewarm when Create Speech opens, only with a ready engine and a selected voice, and let the idle timeout free it.
+- Autosave the draft instead of asking at quit. The quit question stays only when the draft could not be written or a later draft from another copy exists.

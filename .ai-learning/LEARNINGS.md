@@ -24,3 +24,10 @@
 ## 1.7 · 2026-12-15
 
 Completion requires a validated file and durable metadata. Retain independent tests for silent audio and premature progress. [Review](../docs/1.7-REVIEW.md)
+
+## Unreleased · 2026-12-15
+
+- MLX model construction consumes the global random key (732 draws for Qwen3-TTS 1.7B). Any cache of a loaded model must replay those draws after seeding, or seeded output changes.
+- `_thread.interrupt_main()` plus a `SimpleQueue` gives clean in-process cancellation; `queue.Queue.get` can lose an item to an interrupt.
+- Don't block Swift concurrency pool threads with `availableData` for a process that lives for minutes. Use a `Thread` and `DispatchQueue.main.async` for ordered delivery.
+- Don't wait for stderr EOF before reporting exit: grandchildren inherit it.

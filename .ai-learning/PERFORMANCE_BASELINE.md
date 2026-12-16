@@ -63,3 +63,21 @@ Two 60-second runs gave active p95 of 123.74 and 44.06 ms. Repeat under controll
 ## 1.8 · 2026-12-15
 
 Six matched renders took 36.811 s with bf16 and 22.086 s with 8-bit. See [timing boundaries and conditions](../docs/1.8-REVIEW.md). Compare repeated runs in both orders before changing defaults.
+
+## Unreleased · Warm engine worker · 2026-12-15
+
+Opt-in `renderTimingOneShotVersusWarm` (EngineIntegrationTests): one short line ("This is a local audio test.", seed 124, 1.76 s of 8-bit audio / 1.73 s bf16) through `WorkspaceStore.generateSpeech`, timed from Generate to the published clip. Each run renders twice with a process per render (the 1.8 path), then twice with the warm worker. 8-bit weights linked read-only from the main checkout; bf16 is the main checkout's active runtime. Other agents were building and running Python on this Mac (load average 3–6), so treat single values as noisy.
+
+| Model | Run | One-shot #1 | One-shot #2 | Warm #1 (load) | Warm #2 |
+| --- | --- | --- | --- | --- | --- |
+| 8-bit | 1 | 7.97 s | 2.30 s | 2.16 s | 1.00 s |
+| 8-bit | 2 | 2.31 s | 2.29 s | 2.14 s | 1.00 s |
+| 8-bit | 3 | 2.29 s | 2.23 s | 2.17 s | 1.01 s |
+| bf16 | 1 | 14.05 s | 12.97 s | 13.14 s | 1.61 s |
+| bf16 | 2 | 13.70 s | 12.18 s | 6.18 s | 1.48 s |
+
+- Every take in a run was byte-identical, so warm seeded renders match fresh processes.
+- With 8-bit weights in the file cache, a fresh process costs about 1.3 s over a warm render. bf16 load dominated at 10–12 s. A cold first 8-bit load took 8 s.
+- Direct engine runs launched from the agent shell were much slower for the one-shot path (8.9–21.4 s per render; model load alone 6.2 s with 1.6 s of CPU) while warm second renders were 1.0–4.1 s. The cause was not isolated (shell QoS or I/O throttling and concurrent load are candidates). The app-path numbers above are the ones Generate sees.
+- Memory held by an idle warm worker (`footprint`): 3,238 MB with 8-bit and 4,613 MB with bf16, unchanged after a second render. Before loading: 10–12 MB.
+- Real in-process cancel (8-bit, six-sentence script, 1.5 s into part 1) answered in 0.45 s.

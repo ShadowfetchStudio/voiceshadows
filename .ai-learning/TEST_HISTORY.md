@@ -20,3 +20,9 @@ Flaky or environment notes: the snapshot test first crashed the test process (NS
 ## 1.8 · 2026-12-15
 
 Two complete runs, 94 Swift passes each, separate endurance skipped, 20 Python checks and bf16 smoke. Inverted stereo 8-bit smoke passed. See [live VoiceOver and timeout evidence](../docs/1.8-REVIEW.md).
+
+## Unreleased · first batch · 2026-12-15
+
+Baseline 0092230: 95 Swift tests passed (2 opt-in skipped), 0 warnings. After (c73274c and later docs): 113 Swift tests, three opt-in skipped, passed in two full `--no-parallel` runs (one inside `scripts/check.sh`), 20 Python stress checks, 7 new worker protocol checks, warnings-as-errors release build with 0 warnings, bf16 and 8-bit model smoke (1.478 s and 1.541 s, the same durations as 1.8), opt-in portable generation (8-bit, warm path) and the timing test with 8-bit and bf16.
+
+New: `EngineWorkerTests.swift` (11), `DraftAutosaveTests.swift` (6), `tests/worker_test.py` (7). The ten GenerationLifecycle tests now run in both one-shot and warm modes through a fake engine that speaks the protocol. Python checks also passed with MLX, mlx-audio and transformers imports blocked, as on CI. The first worker test run failed twice on a 2 s wait for stderr EOF that an orphaned child held open; process exit now waits at most 0.25 s for final diagnostics.

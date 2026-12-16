@@ -1,3 +1,7 @@
+# Unreleased first batch · branch improve/first-batch · 2026-12-15
+
+Warm engine worker (`engine.py --serve`, `EngineWorker.swift`), Create Speech draft autosave (`DraftAutosave.swift`) and CI (`.github/workflows/ci.yml`). Version unchanged. See ARCHITECTURE "Warm engine worker", PERFORMANCE_BASELINE "Warm engine worker" and KNOWN_ISSUES 1 and 7. Preserve the seed replay in `ModelCache` and the bounded diagnostics wait. Next: first CI run, 8 GB memory pressure, product review.
+
 # VoiceShadows 1.8.0 build 10 · 2026-12-15
 
 Read [the comparison](../docs/1.8-REVIEW.md) and [five workflows](REVIEW-1.8.md). Preserve soft edges, peak plus activity checks and the one-shot screen reader announcement. Test a consenting speaker with headphones, long natural prose, full VoiceOver navigation and an 8 GB machine next. Keep real audio and model files out of Git. The previous signed app is archived under dist/Rollback-1.7.0.

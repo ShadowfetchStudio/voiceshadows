@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Keep the voice model loaded between renders. Only the first render loads it, and opening Create Speech starts loading early. Through the app, later renders of a short line took 1.0 s instead of 2.3 s with 8-bit weights and 1.5–1.6 s instead of 12–13 s with bf16 on this Mac. The same seed still gives the same take. The model unloads after five idle minutes, on memory pressure, when the engine changes and at quit. Turn it off in Settings → Voice Engine.
+- Autosave the Create Speech script, settings and voice, and restore them after a crash or quit. Saving the script, the new Clear button or Don’t Save removes the draft. Quitting asks about the script only when the draft couldn’t be saved.
+- Run the tests, the Python checks that need no model and a warnings-as-errors build in GitHub Actions. Polling test deadlines allow 30 seconds on slow machines.
+
 ## 1.8.0 — 2026-12-15
 
 - Flag a brief tap during Check Mic. Expose live levels as text and announce the result once through VoiceOver.
