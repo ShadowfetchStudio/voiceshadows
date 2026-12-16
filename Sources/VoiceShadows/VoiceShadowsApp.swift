@@ -167,8 +167,12 @@ struct StudioCommands: Commands {
             Button("Generate Speech") { session.generate(store: store) }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(locked || store.isGenerating || session.generationIssue(store: store) != nil)
-            Button("Cancel Generation") { store.cancelGeneration() }
-                .keyboardShortcut(".", modifiers: .command).disabled(!store.isGenerating || store.cancellationRequested)
+            Button(store.isTranscribing && !store.isGenerating ? "Cancel Transcription" : "Cancel Generation") {
+                if store.isGenerating { store.cancelGeneration() }
+                else if store.isTranscribing { store.cancelTranscription() }
+            }
+            .keyboardShortcut(".", modifiers: .command)
+            .disabled((!store.isGenerating || store.cancellationRequested) && !store.isTranscribing)
             Divider()
             // Space, J and L are handled in the window so they never steal typing.
             Button("Play or Pause (Space)") { _ = session.playPause(store: store, player: player) }
@@ -507,7 +511,7 @@ struct StudioBanner: View {
         if let failure = store.saveFailure {
             HStack(spacing: 12) {
                 Label("Changes aren’t saved", systemImage: "exclamationmark.triangle")
-                    .fontWeight(.medium).help(failure)
+                    .fontWeight(.medium).help(failure).accessibilityValue(failure)
                 Spacer()
                 Button("Retry Save") { store.flushPendingEdits() }
                     .accessibilityHint("Restore drive access or free space, then retry saving the library")

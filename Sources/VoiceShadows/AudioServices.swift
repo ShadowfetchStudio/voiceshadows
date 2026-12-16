@@ -478,6 +478,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func seek(_ time: Double) {
+        guard time.isFinite else { return }
         currentTime = min(duration, max(0, time))
         player?.currentTime = currentTime
     }
