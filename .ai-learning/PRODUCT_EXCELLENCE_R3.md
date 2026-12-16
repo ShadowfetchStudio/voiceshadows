@@ -2,7 +2,7 @@
 
 **Hypothesis** — Does accurate, natural voice work feel like part of macOS?
 
-Baseline `0a6a1b4e` to 1.9.1 build 13. [Hardware, fixture, measurements and release gates](CRUCIBLE_2026-12-16_R3.md).
+Baseline `0a6a1b4e` to 1.9.1 build 14. [Hardware, fixture, measurements and release gates](CRUCIBLE_2026-12-16_R3.md).
 
 ## Five workflows
 

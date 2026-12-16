@@ -2,7 +2,7 @@
 
 **VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
 
-Run `swift scripts/promote.swift --test` to repeat publication checks. The immediate restart regression failed before repair and passed in build 14. Both serial sanitizer runs passed 19 focused tests each. The 1,000-swap trial and rejection cases passed.
+Run `swift scripts/promote.swift --test` to repeat publication checks. The immediate restart regression failed before repair and passed in build 14, including ten consecutive focused reruns. Both serial sanitizer runs passed 19 focused tests each. The 1,000-swap trial and rejection cases passed.
 
 | Date | Commit | Swift | Python stress | Release build | Model smoke | Warnings |
 | --- | --- | --- | --- | --- | --- | --- |
