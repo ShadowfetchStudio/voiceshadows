@@ -31,14 +31,7 @@ mkdir -p "$output"
 output="$(cd "$output" && pwd -P)"
 stage="$(mktemp -d "$output/.build-app.XXXXXXXX")"
 app="$stage/VoiceShadows.app"
-previous="$stage/previous.app"
-cleanup() {
-    if [[ -d "$previous" && ! -e "$output/VoiceShadows.app" ]]; then
-        mv "$previous" "$output/VoiceShadows.app" || return 1
-    fi
-    rm -rf "$stage"
-}
-trap cleanup EXIT
+trap 'rm -rf "$stage"' EXIT
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/runtime"
 install -m 755 "$bin_dir/VoiceShadows" "$app/Contents/MacOS/VoiceShadows"
@@ -65,6 +58,5 @@ fi
 codesign "${sign_args[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
-if [[ -e "$output/VoiceShadows.app" ]]; then mv "$output/VoiceShadows.app" "$previous"; fi
-mv "$app" "$output/VoiceShadows.app"
+swift scripts/promote.swift "$app" "$output/VoiceShadows.app"
 echo "Built $output/VoiceShadows.app"

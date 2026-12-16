@@ -1,5 +1,9 @@
 # VoiceShadows 1.9.1 build 12 · release · 2026-12-16
 
+**VoiceShadows 1.9.1 build 13 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+
+Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Background workers now honor cancellation even when the launcher ignores interrupts.
+
 Fast-forward merged `crucible/2026-12-16-r2` into `main` and bumped version to `1.9.1` (build `12`). Source-only release matching `v1.9.0`: assets are `VoiceShadows-1.9.1-source.tar.gz` (`git archive --format=tar.gz --prefix=VoiceShadows-1.9.1/ v1.9.1`) and `SHA256SUMS`. Installed updated `1.9.1 (12)` app bundle to `/Applications/VoiceShadows.app` with hardened runtime, secure `--timestamp`, and without the unneeded JIT entitlement.
 
 Next: monitor hosted CI on `main` (`macos-26` + `xcode-27`), Developer ID signing and notarization, and the remaining human VoiceOver, hardware, and 8 GB/16 GB checks.

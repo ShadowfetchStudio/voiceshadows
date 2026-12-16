@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -167,6 +168,15 @@ def test_worker_cancels_in_process_and_stays_warm():
     print("[PASS] Cancel stops one render in under a second and the same worker serves the next")
 
 
+def test_background_worker_cancellation():
+    # Background shells may ignore SIGINT. exec preserves that disposition.
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        test_worker_cancels_in_process_and_stays_warm()
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def test_worker_cancels_a_queued_request_immediately():
     with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
         worker = WorkerProcess(Path(tmp))
@@ -269,6 +279,7 @@ if __name__ == "__main__":
     test_worker_serves_requests_in_order_with_ids()
     test_worker_reports_errors_and_keeps_serving()
     test_worker_cancels_in_process_and_stays_warm()
+    test_background_worker_cancellation()
     test_worker_cancels_a_queued_request_immediately()
     test_worker_exits_when_lifeline_closes()
     print("ALL WORKER TESTS PASSED.")

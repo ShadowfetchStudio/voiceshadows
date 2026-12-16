@@ -1,5 +1,9 @@
 # Test history
 
+**VoiceShadows 1.9.1 build 13 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+
+Run `swift scripts/promote.swift --test` to repeat publication checks. The 1,000-swap trial and rejection cases passed.
+
 | Date | Commit | Swift | Python stress | Release build | Model smoke | Warnings |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-15 baseline | 5e5c4a8 | 28 pass | 17 pass | pass | not run | 0 |

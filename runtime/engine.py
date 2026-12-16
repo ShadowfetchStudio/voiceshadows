@@ -967,6 +967,9 @@ class Worker:
 
 
 def serve(args) -> int:
+    # A background launcher can pass SIG_IGN through exec. interrupt_main()
+    # needs Python’s normal SIGINT handler to cancel an active request.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, handle_shutdown)
     worker = Worker(args.runtime_dir.resolve())
     reader = threading.Thread(target=worker.read, args=(sys.stdin.fileno(),), name="voiceshadows-requests", daemon=True)
