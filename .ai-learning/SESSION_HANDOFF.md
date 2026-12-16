@@ -1,3 +1,11 @@
+# VoiceShadows 1.9.0 build 11 · release prep · 2026-12-16
+
+Branch `release/1.9.0`, cut from main 836a7f1, which passed hosted CI on both runners (run 49881429828: Xcode 26.6 with Swift 6.3.3, and Xcode 27.1 with Swift 6.4). Version 1.9.0 build 11. The Unreleased notes became the 1.9.0 changelog section. The README now names the product as a local voice-cloning text-to-speech studio, explains building and running from source, and gives the signing and Gatekeeper caveat. No code changed.
+
+The release is source only, like 1.8.0. Its assets are `VoiceShadows-1.9.0-source.tar.gz` and `SHA256SUMS`. Make the archive with `git archive --format=tar.gz --prefix=VoiceShadows-1.9.0/ <release commit>`; this reproduces the published 1.8.0 archive byte for byte from v1.8.0. Only tracked files go in, so `VoiceData/`, `.runtime/`, `dist/` and weights stay out.
+
+Next: Developer ID signing and notarization, the Crucible's human VoiceOver and hardware checks, and warm-worker peaks on an 8 GB or 16 GB Mac.
+
 # Crucible · branch crucible/2026-12-16 · 2026-12-16
 
 Start with [the certification report](CRUCIBLE_2026-12-16.md). Release Quality score: 63 of the 80 points scored (Workflow pending). Readiness is conditional. The branch is not pushed. Version unchanged.

@@ -67,3 +67,7 @@ On b960380, which only changes the wording of low-disk errors:
 - `scripts/check.sh`: 123 Swift, stress, worker and release build all passed.
 - Model smoke: passed, 1.478 s.
 - Real-model full-disk check: the advice was followed by "(System error.)" and no partial file was left.
+
+## 1.9.0 release prep · 2026-12-16 · branch release/1.9.0
+
+`scripts/check.sh` on the release code (836a7f1 plus the version bump, under the heavy lock, build products in scratch) passed 123 Swift tests in 45.2 s (4 opt-in skipped), 20 stress checks, 7 worker checks and the release build with `-warnings-as-errors`, with 0 warnings. No model was loaded. Hosted CI passed on both runners at 836a7f1 (run 49881429828, 123 tests each).
