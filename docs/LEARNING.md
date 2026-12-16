@@ -273,7 +273,7 @@ Full report: [.ai-learning/CRUCIBLE_2026-12-16.md](../.ai-learning/CRUCIBLE_2026
 
 **Render memory.** A 100-render bf16 endurance run on the warm worker kept the settled footprint at 4.58–4.62 GB (slope −213 MB/h, no leak) with every seeded take byte-identical, but each render peaked near 10 GB, and a full 300-character part at 15–16 GB. MLX's reported active peak was only 7.7 GB: the rest was its buffer cache, whose default limit here is 23 GB. Alternating limits in one warm process: default 15.2 GB peak and 18.4 s median, 0 → 7.8 GB and 17.5 s, 1 GB → 8.5 GB and 16.5 s, all byte-identical. The engine now sets 1 GB before loading. Load average was 20–60 during these runs, so the times only show no slowdown.
 
-**Full disk.** On a 40 MB disk image with 2 MB free the engine failed after the first part with libsndfile's "System error.", left no partial file and kept serving. The error now names the full disk.
+**Full disk.** On a 40 MB disk image with 2 MB free the engine failed after the first part with libsndfile's "System error.", left no partial file and kept serving. The error now names the full disk. Certification review caught a problem with the first version: with under 64 MB free, any failure, including a setup error, became "not enough disk space", and the app's setup action was lost. Now only a real ENOSPC or EDQUOT gets the plain advice. A low-space guess keeps the engine's own words in parentheses.
 
 **Drafts.** A damaged draft, or one from a newer version, was silently overwritten by the next autosave or deleted by Clear. It's now moved aside to `CreateSpeechDraft-unreadable.json`. A test first failed for the wrong reason: it dropped the store, and `DraftAutosave` holds it weakly, so `flush()` returned false with no error.
 
