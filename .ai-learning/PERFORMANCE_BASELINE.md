@@ -131,3 +131,17 @@ Peak memory does not grow with script length (parts are rendered one at a time).
 | Idle at end | 4,621 MB |
 
 Every seeded take was byte-identical.
+
+**Warm endurance on the final engine, bf16** (58 minutes, 13:04–14:02, load 9.3 falling to 5.0): 1,087 renders.
+
+| Measure | Result |
+| --- | --- |
+| First render, including the load | 13.03 s |
+| Warm median | 2.77 s (2.68 s first half, 2.83 s second half) |
+| Warm p95 | 3.84 s |
+| CPU per warm render | 0.99 s |
+| Peak during a warm render | median 7,779 MB, max 8,611 MB |
+| Settled footprint | 4,580–4,687 MB, slope −4.6 MB/h |
+| Idle at end | 4,611 MB |
+
+Every seeded take was byte-identical. Compare the 30-minute run under heavier load: its warm median was 3.76 s and its CPU per render 2.20 s. Timings here follow machine load.

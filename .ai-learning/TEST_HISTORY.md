@@ -60,4 +60,10 @@ Sanitizers on the final code:
 Real-model endurance on the final engine (bf16), each run passing ALL ENDURANCE CHECKS:
 
 - 30 minutes: 434 renders, byte-identical per seed.
-- 1 hour: see [CRUCIBLE_2026-12-16](CRUCIBLE_2026-12-16.md#endurance-results).
+- 1 hour (58 minutes): 1,087 renders, byte-identical, median warm render peak 7.8 GB, settled slope −4.6 MB/h.
+
+On b960380, which only changes the wording of low-disk errors:
+
+- `scripts/check.sh`: 123 Swift, stress, worker and release build all passed.
+- Model smoke: passed, 1.478 s.
+- Real-model full-disk check: the advice was followed by "(System error.)" and no partial file was left.
