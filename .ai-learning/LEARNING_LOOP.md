@@ -1,5 +1,7 @@
 # VoiceShadows continuous review
 
+**Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). Repeat the consecutive cancellation trials with the 8-bit model and under heavier load. Record reader-thread stalls against the 300 ms loading escalation.
+
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). Measure consecutive cancellations during native preparation with several models. Check peak memory and time until the next playable result.
 
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). Expose the remaining model preparation stage while a retry waits. Measure first playable output and peak memory with back-to-back cancellations.

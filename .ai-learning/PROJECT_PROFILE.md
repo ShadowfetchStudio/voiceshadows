@@ -1,5 +1,7 @@
 # Project profile
 
+**Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). A retry queued behind a cancelled request's native preparation is now acknowledged at once instead of waiting silently for that preparation to end.
+
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). Cancelled voice jobs keep their ID reserved until the detached worker finishes draining.
 
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). The worker now ignores duplicate render IDs already queued, running or waiting for a cancelled request to drain.

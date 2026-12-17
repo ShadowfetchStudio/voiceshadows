@@ -26,9 +26,21 @@ import sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
 import engine
+LOADS = []
+def fake_loader(path):
+    LOADS.append(path)
+    engine.emit("progress", message="native load")
+    time.sleep(1.5)  # native checkpoint loading the reader thread cannot interrupt
+    return object()
 def render(args, models):
     text = args.script_file.read_text()
     engine.emit("progress", completed=0, total=1, message="rendering " + text)
+    if text.startswith("cached"):
+        models.loader = fake_loader
+        models.get(args.runtime_dir)
+        args.output.write_bytes(b"audio")
+        engine.emit("progress", message=f"loads {len(LOADS)}")
+        return
     if text in ("load", "load-fail"):
         with models.loading_scope():
             engine.emit("progress", message="native load")
@@ -197,6 +209,73 @@ def test_cancel_during_native_load_cannot_publish_or_answer_twice():
     print("[PASS] Cancel detaches a render from native loading and suppresses late output")
 
 
+def test_consecutive_cancellations_share_one_native_load():
+    # Round 10: cancel during the shared load, cancel the queued retry, then retry again.
+    # The leftover preparation must serve the final retry rather than run a second time.
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        runtime = Path(tmp)
+        (runtime / "weights").mkdir()
+        (runtime / "weights" / "config.json").write_text("{}")
+        (runtime / "model").symlink_to("weights")
+        (runtime / "ready.json").write_text("{}")
+        worker = WorkerProcess(runtime)
+        try:
+            worker.render(1, "cached first")
+            assert worker.next_event(5)["message"] == "rendering cached first"
+            assert worker.next_event(5)["message"] == "native load"
+            started = time.monotonic()
+            worker.send({"type": "cancel", "id": 1})
+            _, done = worker.until_done(1, timeout=0.5)
+            assert done["status"] == "cancelled", done
+            worker.render(2, "cached second")
+            worker.send({"type": "cancel", "id": 2})
+            events, done = worker.until_done(2, timeout=0.5)
+            assert done["status"] == "cancelled", (events, done)
+            worker.render(3, "cached retry")
+            events, done = worker.until_done(3)
+            elapsed = time.monotonic() - started
+            assert done["status"] == "ok", (events, done)
+            assert all(event.get("id") == 3 for event in events), events
+            assert events[-1]["message"] == "loads 1", events
+            assert elapsed < 2.5, f"The retry waited {elapsed:.2f} s for a 1.5 s load"
+            for ident in (1, 2):
+                assert not (runtime / f"out-{ident}.wav").exists()
+        finally:
+            worker.close()
+    print("[PASS] Consecutive cancellations reuse one native load and the retry follows it at once")
+
+
+def test_retry_queued_behind_detached_preparation_is_acknowledged():
+    # Round 10: a retry sent while a cancelled request's native preparation drains used to get
+    # no event until that preparation ended. It now learns at once what it is waiting for.
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        worker = WorkerProcess(Path(tmp))
+        try:
+            worker.render(1, "load")
+            worker.next_event(5)
+            assert worker.next_event(5)["message"] == "native load"
+            worker.send({"type": "cancel", "id": 1})
+            _, done = worker.until_done(1, timeout=0.5)
+            assert done["status"] == "cancelled", done
+            sent = time.monotonic()
+            worker.render(2, "next")
+            first = worker.next_event(0.5)
+            assert first["id"] == 2 and first["type"] == "progress", first
+            assert "phase" not in first, "Waiting must keep the normal cancellation grace"
+            assert first["message"] == engine.WAITING_FOR_PREPARATION, first
+            assert time.monotonic() - sent < 0.5
+            events, done = worker.until_done(2)
+            assert done["status"] == "ok", (events, done)
+            assert events[0]["message"] == "rendering next", events
+            # Nothing is draining now, so a later request gets no waiting event.
+            worker.render(3, "after")
+            events, done = worker.until_done(3)
+            assert done["status"] == "ok" and events[0]["message"] == "rendering after", events
+        finally:
+            worker.close()
+    print("[PASS] A retry queued behind a cancelled native preparation is acknowledged at once")
+
+
 def test_background_worker_cancellation():
     # Background shells may ignore SIGINT. exec preserves that disposition.
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -324,6 +403,8 @@ if __name__ == "__main__":
     test_worker_cancels_in_process_and_stays_warm()
     test_background_worker_cancellation()
     test_cancel_during_native_load_cannot_publish_or_answer_twice()
+    test_consecutive_cancellations_share_one_native_load()
+    test_retry_queued_behind_detached_preparation_is_acknowledged()
     test_worker_cancels_a_queued_request_immediately()
     test_worker_exits_when_lifeline_closes()
     print("ALL WORKER TESTS PASSED.")

@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). Across six real BF16 trials, the retry finished 12.43 to 21.26 s after the first request. The first retry event came after 8.10 to 10.54 s before the fix and 0.00 s after it. Peak footprint stayed between 6,770 and 7,396 MB.
+
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). App cancellation peaked at 23.85 ms. The standalone worker acknowledged within 0.17 s. A retry still took up to 19.94 s.
 
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). Ten real offline model trials cancelled at delays from zero to 12 seconds. All replies rounded to 0.00 s at two decimals. Matching audio on retry took 2.35 to 13.56 s, including any remaining preparation. No late events were observed. Four Swift cold-load checks reported 22 to 55 ms to cancel.

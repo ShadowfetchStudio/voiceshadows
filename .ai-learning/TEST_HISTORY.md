@@ -1,5 +1,7 @@
 # Test history
 
+**Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). 130 Swift tests with four opt-in skips, both new worker tests and the model check passed with 48 kHz PCM24 output. Nine real BF16 consecutive cancellation trials passed with matching retries and zero late events.
+
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). 130 Swift tests and the model check passed with 48 kHz PCM24 output. Four app cancellation trials and ten offline BF16 worker trials passed. Every worker retry matched fresh output with zero late events.
 
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). The model check passed the 130-test Swift run, synthetic worker and audio tests, release build and real 1.478 s 48 kHz mono PCM24 synthesis. All ten independent retries matched the fresh audio digest. Four separate Swift integration runs passed.

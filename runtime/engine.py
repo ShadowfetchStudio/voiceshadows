@@ -865,6 +865,9 @@ def request_arguments(message: dict, runtime_dir: Path) -> SimpleNamespace:
     )
 
 
+WAITING_FOR_PREPARATION = "Finishing the voice engine’s preparation…"
+
+
 class DetachedRender(BaseException):
     """The reader already terminated this request while its shared model loaded."""
 
@@ -879,7 +882,7 @@ class Worker:
     the same way SIGTERM interrupts a one-shot run. The model itself is never modified by a
     render, so the worker stays usable. During audio preparation or checkpoint loading, a
     cancellation irrevocably detaches the render. Native initialization may still finish
-    before the next queued request starts. The app can stop an unresponsive worker. EOF on stdin is the lifeline: the worker exits.
+    before the next queued request starts; a request queued meanwhile is told so at once. The app can stop an unresponsive worker. EOF on stdin is the lifeline: the worker exits.
     """
 
     def __init__(self, runtime_dir: Path, models: ModelCache | None = None, render=None):
@@ -931,6 +934,10 @@ class Worker:
                 if ident in (self.current, self.detached_id) or ident in self.queued or ident in self.cancelled:
                     return
                 self.queued.add(ident)
+                if self.detached_id is not None:
+                    # The main thread is still finishing a cancelled request's native preparation.
+                    # Say so now. This request's own events follow once that preparation ends.
+                    emit("progress", id=ident, completed=0, total=1, message=WAITING_FOR_PREPARATION)
             self.requests.put(message)
         elif kind == "cancel":
             with self.lock:
