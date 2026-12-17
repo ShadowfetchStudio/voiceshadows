@@ -29,6 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check interrupted app replacement
+        run: swift scripts/promote.swift --test
       - name: Show toolchain
         run: |
           if [ "${{ matrix.runner }}" = xcode-27 ] && [ -d /Applications/Xcode_27.1.app ]; then

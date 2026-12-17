@@ -1,8 +1,10 @@
 # VoiceShadows learning log
 
+The [round 4 test record](../.ai-learning/CRUCIBLE_2026-12-16_R4.md) covers the staged executable checks, isolated restarts and open limits. GitHub hosting and macOS Gatekeeper acceptance are separate checks.
+
 The Xcode 27 runner missed a late speech callback because the test relied on two fixed sleeps. The regression now delivers the late result on another task after the real timeout and awaits its completion. The timeout, cancellation and callback assertions remain. The focused test and full check script passed locally. No binary change.
 
-**VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 3 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+**VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 4 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R4.md). Public distribution remains blocked. No change to existing release downloads.
 
 Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Canceling and immediately restarting transcription keeps the new request active and cancellable. Background workers now honor cancellation even when the launcher ignores interrupts.
 

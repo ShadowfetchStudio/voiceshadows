@@ -1,6 +1,8 @@
 # Project profile
 
-**VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+Local packaging now checks the main executable before replacing a working copy. See [round 4](CRUCIBLE_2026-12-16_R4.md) for the staging checks and open risks.
+
+**VoiceShadows 1.9.1 build 14 · source candidate · December 16, 2026.** [Round 4 evidence](CRUCIBLE_2026-12-16_R4.md). Public distribution remains blocked. No change to existing release downloads.
 
 VoiceShadows is a local voice-cloning text-to-speech studio for Apple silicon Macs running macOS 15 or later. It records or imports a voice reference, lets the user trim and transcribe it on device, and generates 48 kHz, 24-bit mono WAV files with Qwen3-TTS 1.7B Base on MLX.
 
