@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The standalone cancellation test now fails on late or incorrect responses even if the next render matches. Four of sixteen replies exceeded two seconds in local model trials.
+
 All six cancellation trials left the test library empty and generated a playable-length WAV on the next request. [Round 6 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R6.md).
 
 Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window. [Round 5 results and open checks](.ai-learning/CRUCIBLE_2026-12-16_R5.md).

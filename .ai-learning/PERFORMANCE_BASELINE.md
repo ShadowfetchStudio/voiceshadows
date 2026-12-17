@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 6 follow-up** · In two standalone eight-delay sweeps, requests sent 2 and 4 seconds into cold startup took 4.99 and 3.03 seconds to cancel, then 5.47 and 3.08 seconds on repeat. All 16 seeded retries matched the fresh reference. Both sweeps correctly exited with failure. The standalone two-second target remains unmet during model loading. The Swift app separately escalates after 300 ms during this phase.
+
 **Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). Observed cancellation waits in that order were 20.3, 52.1, 22.7, 25.6, 354.7 and 59.4 ms. All were under 1.5 seconds. There was one trial per delay. These are Swift application timings, including the polling interval.
 
 **Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). See the minute samples, app process scans and action timings under Acceleration and Refinement.

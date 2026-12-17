@@ -10,7 +10,8 @@ It speaks the same protocol as the app (`engine.py --serve`) with a synthetic ma
 reference. Every render is checked for 48 kHz mono PCM24 audio, every stdout line must be a JSON
 event, and repeated seeded renders must stay byte-identical. It reports latency, CPU time and
 memory (current and lifetime peak footprint) per render, and the slope of memory over the run.
-Generated audio stays in a temporary folder that is removed at the end.
+The standalone cancellation matrix fails if a reply exceeds two seconds. It does not reproduce
+the Swift app’s escalation during model loading. Generated audio stays in a temporary folder that is removed at the end.
 """
 
 import argparse
@@ -279,6 +280,10 @@ def endurance(args, folder, reference, transcript) -> bool:
     return ok
 
 
+def cancellation_passed(status, seconds, alive, matching_retry, leftover):
+    return status == "cancelled" and seconds <= 2.0 and alive and matching_retry and not leftover
+
+
 def cancel_matrix(args, folder, reference, transcript) -> bool:
     """Cancel at increasing delays on a fresh worker (the first render also loads the model), then
     render again on the same worker. The take after a cancel must match a fresh process's take."""
@@ -319,10 +324,12 @@ def cancel_matrix(args, folder, reference, transcript) -> bool:
             continue
         _, digest = check_audio(folder / f"after-{delay}.wav")
         same = digest == expected
-        ok = ok and same
+        # A matching retry alone could hide a failed or late cancellation.
+        passed = cancellation_passed(done["status"], answer, alive, same, leftover.exists())
+        ok = ok and passed
         grace = "within" if answer <= 2.0 else "OUTSIDE"
-        print(f"[{'PASS' if same else 'FAIL'}] cancel after {delay:4.2f} s during '{stage}': {done['status']} in "
-              f"{answer:.2f} s ({grace} the app's 2 s grace), next render {'matches' if same else 'DIFFERS from'} "
+        print(f"[{'PASS' if passed else 'FAIL'}] cancel after {delay:4.2f} s during '{stage}': {done['status']} in "
+              f"{answer:.2f} s ({grace} the standalone 2 s target), next render {'matches' if same else 'DIFFERS from'} "
               f"a fresh process, worker alive {alive}")
     return ok
 

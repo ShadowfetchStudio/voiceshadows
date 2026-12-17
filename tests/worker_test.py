@@ -273,7 +273,20 @@ def test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds():
     print("[PASS] Model cache reloads after setup changes, replays load draws for seeds and bounds MLX's buffer cache")
 
 
+def test_cancellation_matrix_rejects_false_success():
+    from warm_endurance import cancellation_passed
+
+    assert cancellation_passed("cancelled", 2.0, True, True, False)
+    assert not cancellation_passed("cancelled", 2.001, True, True, False)
+    assert not cancellation_passed("ok", 0.1, True, True, False)
+    assert not cancellation_passed("error", 0.1, True, True, False)
+    assert not cancellation_passed("cancelled", 0.1, False, True, False)
+    assert not cancellation_passed("cancelled", 0.1, True, False, False)
+    assert not cancellation_passed("cancelled", 0.1, True, True, True)
+
+
 if __name__ == "__main__":
+    test_cancellation_matrix_rejects_false_success()
     test_request_arguments_match_command_line_defaults()
     test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds()
     test_worker_serves_requests_in_order_with_ids()

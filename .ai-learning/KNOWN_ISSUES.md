@@ -1,5 +1,7 @@
 # Known issues (ranked, unfixed)
 
+**Round 6 follow-up** · In two standalone eight-delay sweeps, requests sent 2 and 4 seconds into cold startup took 4.99 and 3.03 seconds to cancel, then 5.47 and 3.08 seconds on repeat. All 16 seeded retries matched the fresh reference. Both sweeps correctly exited with failure. The standalone two-second target remains unmet during model loading. The Swift app separately escalates after 300 ms during this phase.
+
 **Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). Two slow standalone worker cancellations from the earlier eight trials remain open. The scripted retry used another sentence. Keyboard focus and spoken cancellation feedback need separate checks.
 
 **Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). Cancellation before the first phase message and the standalone worker response distribution need more trials.
