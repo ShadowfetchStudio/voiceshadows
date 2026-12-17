@@ -1,5 +1,7 @@
 # VoiceShadows learning log
 
+[Round 13 · second endurance run](../.ai-learning/CRUCIBLE_2026-12-17_R13.md) · Across 298 more cycles, reopening and checking the library was the largest stage at 45.0 ms p95. The first trial’s late slowdown did not repeat. Separate decoding and file checks next.
+
 [Round 13 · Studio endurance](../.ai-learning/CRUCIBLE_2026-12-17_R13.md) · The 600-second optimized run completed 293 save, restore, audio and reopen cycles on 128 synthetic clips. The test checked selected trims, settings, availability and waveform results after repeated work. Five additional runs each passed the two audition and restoration checks, including a missing audio file. Tail latency rose late in the run. Neither the cause nor performance during live inference is established. No microphone, voice model or live listening trial was used.
 
 [Round 12](../.ai-learning/CRUCIBLE_2026-12-17_R12.md) · A loading worker that answers a cancellation late now stays loaded for the next take. Cancelled requests leave the worker queue at once. A single imported voice starts transcribing on this Mac when speech recognition is already allowed. Native preparation can still delay the next render. A retry after a silent loading worker waits up to two seconds. The real reader stall under memory pressure and both model variants was not measured.

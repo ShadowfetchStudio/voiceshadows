@@ -1,5 +1,7 @@
 # Performance baseline
 
+[Round 13 · second endurance run](CRUCIBLE_2026-12-17_R13.md) · Across 298 more cycles, reopening and checking the library was the largest stage at 45.0 ms p95. The first trial’s late slowdown did not repeat. Separate decoding and file checks next.
+
 **[Round 13 · Studio endurance](CRUCIBLE_2026-12-17_R13.md)** · Peak resident memory reached 46.4 MiB by cycle 30 and held through cycle 293. Cumulative p95 cycle latency measured 60.6 ms at cycle 30, 46.2 ms at cycle 120 and 92.5 ms overall. The test process used 6.96 CPU seconds. These numbers cover a scripted cycle on a shared Mac.
 
 **Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). No new performance measurement. The import-then-generate benchmark with a fake engine took 0.430 to 0.459 s before and 0.429 to 0.508 s after across three runs each, so the change removes an action, not time. 19,000 more cancelled requests grew the blocked worker's traced Python memory by 3,292,608 bytes before and 64 bytes after.
