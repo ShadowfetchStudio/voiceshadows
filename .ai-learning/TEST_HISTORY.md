@@ -97,3 +97,5 @@ On b960380, which only changes the wording of low-disk errors:
 ## 1.9.1 release · 2026-12-16 · branch main (Crucible Round 2)
 
 Crucible Round 2 code (`4cd1300`) passed `scripts/check.sh` (129 Swift tests, 21 Python stress checks, 7 Python worker checks, release build with `-warnings-as-errors` and 0 warnings), Thread Sanitizer (57 tests, 0 reports), Address Sanitizer (129 tests, 0 reports), and bounded real-model smoke (`tests/model_smoke.py`, bf16, `1.478 s` 48 kHz mono PCM24). Release build `1.9.1 (build 12)` verified with `codesign --verify --deep --strict`, hardened runtime, secure `--timestamp`, and no `allow-unsigned-executable-memory` entitlement.
+
+Crucible Round 10 follow-up: CI run 50132459030 failed on `64af4e9` because the runner has no MLX and `test_consecutive_cancellations_share_one_native_load` uses the real `ModelCache`. The test now skips without MLX. Locally the worker suite passed with MLX hidden (two skips) and with MLX (all checks).

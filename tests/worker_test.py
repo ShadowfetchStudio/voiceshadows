@@ -212,6 +212,12 @@ def test_cancel_during_native_load_cannot_publish_or_answer_twice():
 def test_consecutive_cancellations_share_one_native_load():
     # Round 10: cancel during the shared load, cancel the queued retry, then retry again.
     # The leftover preparation must serve the final retry rather than run a second time.
+    # The real ModelCache bounds MLX's buffer cache before loading, so this needs MLX.
+    try:
+        import mlx.core  # noqa: F401
+    except ImportError:
+        print("[SKIP] Consecutive cancellation check needs MLX")
+        return
     with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
         runtime = Path(tmp)
         (runtime / "weights").mkdir()
