@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). Measure acknowledgement and retry times during sustained memory pressure across both model variants. Verify bounded resident memory and no stale output after every cancellation.
+
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). Repeat the consecutive cancellation trials with the 8-bit model and under heavier load. Record reader-thread stalls against the 300 ms loading escalation.
 
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). Measure consecutive cancellations during native preparation with several models. Check peak memory and time until the next playable result.

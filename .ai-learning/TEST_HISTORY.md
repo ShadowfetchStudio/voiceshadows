@@ -1,5 +1,7 @@
 # Test history
 
+**Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). 130 Swift tests passed. The synthetic worker protocol, audio checks, warnings-as-errors build and model smoke passed. The model produced 1.478 seconds of mono 48 kHz PCM24. Five consecutive-cancellation trials had no late events or output leftovers.
+
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). 130 Swift tests with four opt-in skips, both new worker tests and the model check passed with 48 kHz PCM24 output. Nine real BF16 consecutive cancellation trials passed with matching retries and zero late events.
 
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). 130 Swift tests and the model check passed with 48 kHz PCM24 output. Four app cancellation trials and ten offline BF16 worker trials passed. Every worker retry matched fresh output with zero late events.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Cancelling queued voice requests now releases their request bodies even while model preparation blocks the main worker. [Round 11 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R11.md).
+
 A retry queued behind a cancelled request's native preparation is now acknowledged at once instead of waiting silently for that preparation to end. [Round 10 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R10.md).
 
 Cancelled voice jobs keep their ID reserved until the detached worker finishes draining. [Round 9 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R9.md).

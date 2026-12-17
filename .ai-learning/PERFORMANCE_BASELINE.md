@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). The separate offline 8-bit trial used five fresh workers and two successive cancellations per worker. The next playable take took 6.03 to 28.03 seconds. The cold reference took 23.61 seconds. Memory for the request test measures traced Python allocations, excluding native weights and Metal.
+
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). Across six real BF16 trials, the retry finished 12.43 to 21.26 s after the first request. The first retry event came after 8.10 to 10.54 s before the fix and 0.00 s after it. Peak footprint stayed between 6,770 and 7,396 MB.
 
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). App cancellation peaked at 23.85 ms. The standalone worker acknowledged within 0.17 s. A retry still took up to 19.94 s.

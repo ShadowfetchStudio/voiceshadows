@@ -893,7 +893,9 @@ class Worker:
         self.requests = queue.SimpleQueue()
         self.lock = threading.Lock()
         self.current = None
-        self.queued = set()
+        # Queue only IDs. Cancellation can release the request body while
+        # the main thread is blocked in native model preparation.
+        self.queued = {}
         self.cancelled = set()
         self.loading = False
         self.detached_id = None
@@ -933,12 +935,12 @@ class Worker:
                 # One request owns the ID until the main thread drains it.
                 if ident in (self.current, self.detached_id) or ident in self.queued or ident in self.cancelled:
                     return
-                self.queued.add(ident)
+                self.queued[ident] = message
                 if self.detached_id is not None:
                     # The main thread is still finishing a cancelled request's native preparation.
                     # Say so now. This request's own events follow once that preparation ends.
                     emit("progress", id=ident, completed=0, total=1, message=WAITING_FOR_PREPARATION)
-            self.requests.put(message)
+            self.requests.put(ident)
         elif kind == "cancel":
             with self.lock:
                 if ident == self.current:
@@ -950,7 +952,7 @@ class Worker:
                         _thread.interrupt_main()
                 elif ident in self.queued:
                     # Answer at once. The main thread may be busy loading the model.
-                    self.queued.discard(ident)
+                    del self.queued[ident]
                     self.cancelled.add(ident)
                     emit("done", id=ident, status="cancelled")
 
@@ -974,19 +976,18 @@ class Worker:
     def run(self) -> None:
         while True:
             try:
-                message = self.requests.get()
+                ident = self.requests.get()
             except KeyboardInterrupt:
                 continue  # a cancel that arrived after its request finished
-            self.handle(message)
+            self.handle(ident)
 
-    def handle(self, message: dict) -> None:
+    def handle(self, ident: int) -> None:
         global REQUEST_ID
-        ident = message.get("id")
         with self.lock:
-            self.queued.discard(ident)
             if ident in self.cancelled:
                 self.cancelled.discard(ident)
                 return
+            message = self.queued.pop(ident)
             self.current = ident
         finished = False
         try:

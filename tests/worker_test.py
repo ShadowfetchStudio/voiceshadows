@@ -400,7 +400,27 @@ def test_cancellation_matrix_rejects_false_success():
     assert not cancellation_passed("cancelled", 0.1, True, True, True)
 
 
+def test_cancel_releases_queued_payload_before_native_load_finishes():
+    from contextlib import redirect_stdout
+    import io
+    import tracemalloc
+
+    with tempfile.TemporaryDirectory(prefix="vs-backlog-") as tmp, redirect_stdout(io.StringIO()):
+        worker = engine.Worker(Path(tmp))
+        tracemalloc.start()
+        try:
+            for ident in range(64):
+                worker.receive(json.dumps({"type": "render", "id": ident, "reference": "x" * 65536}).encode())
+                worker.receive(json.dumps({"type": "cancel", "id": ident}).encode())
+            retained, _ = tracemalloc.get_traced_memory()
+            assert retained < 512 * 1024, retained
+        finally:
+            tracemalloc.stop()
+    print(f"[PASS] Cancelled backlog retained {retained} Python bytes before draining")
+
+
 if __name__ == "__main__":
+    test_cancel_releases_queued_payload_before_native_load_finishes()
     test_cancellation_matrix_rejects_false_success()
     test_request_arguments_match_command_line_defaults()
     test_model_cache_reloads_only_when_setup_changes_and_keeps_seeds()

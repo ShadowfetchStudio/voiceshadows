@@ -1,5 +1,7 @@
 # Known issues (ranked, unfixed)
 
+**Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). Native preparation can still delay the next render. The ID queue still grows while blocked. Retry speed and cancellation under sustained pressure need more work.
+
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). Only the BF16 model was measured. A reader-thread stall of up to 203 ms was observed during loading, close to the app's 300 ms escalation.
 
 **Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). Model preparation can outlive the request and delay the next take. A single local model does not cover every runtime.

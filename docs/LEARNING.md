@@ -1,5 +1,7 @@
 # VoiceShadows learning log
 
+[Round 11](../.ai-learning/CRUCIBLE_2026-12-17_R11.md) · Cancelling queued voice requests now releases their request bodies even while model preparation blocks the main worker. Native preparation can still delay the next render. The ID queue still grows while blocked. Retry speed and cancellation under sustained pressure need more work.
+
 [Round 10](../.ai-learning/CRUCIBLE_2026-12-17_R10.md) · A retry queued behind a cancelled request's native preparation is now acknowledged at once instead of waiting silently for that preparation to end. Only the BF16 model was measured. A reader-thread stall of up to 203 ms was observed during loading, close to the app's 300 ms escalation.
 
 [Round 9](../.ai-learning/CRUCIBLE_2026-12-17_R9.md) · Cancelled voice jobs keep their ID reserved until the detached worker finishes draining. Model preparation can outlive the request and delay the next take. A single local model does not cover every runtime.
