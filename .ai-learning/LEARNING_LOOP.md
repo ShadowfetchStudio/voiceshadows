@@ -1,5 +1,7 @@
 # VoiceShadows continuous review
 
+**[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Compare three takes with a search filter active. Reopen the library and verify that exporting the chosen take preserves its original audio after a trim change.
+
 **Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). Cancel real BF16 and 8-bit loads under memory pressure and record reader stalls against the two-second grace. Time the five core jobs with a person, including real on-device recognition.
 
 **Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). Measure acknowledgement and retry times during sustained memory pressure across both model variants. Verify bounded resident memory and no stale output after every cancellation.
