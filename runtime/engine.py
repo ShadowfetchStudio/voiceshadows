@@ -927,6 +927,9 @@ class Worker:
             return
         if kind == "render":
             with self.lock:
+                # One request owns the ID until the main thread drains it.
+                if ident == self.current or ident in self.queued or ident in self.cancelled:
+                    return
                 self.queued.add(ident)
             self.requests.put(message)
         elif kind == "cancel":

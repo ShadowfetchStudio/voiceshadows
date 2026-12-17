@@ -212,6 +212,7 @@ def test_worker_cancels_a_queued_request_immediately():
             worker.render(1, "stall")
             assert worker.next_event(5)["message"] == "rendering stall"
             worker.render(2, "queued")
+            worker.render(2, "duplicate")
             worker.send({"type": "cancel", "id": 2})
             done = worker.next_event(1)
             assert done == {"type": "done", "id": 2, "status": "cancelled"}, done

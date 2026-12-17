@@ -313,8 +313,11 @@ def cancel_matrix(args, folder, reference, transcript) -> bool:
         if done["status"] == "cancelled" and leftover.exists():
             print(f"[FAIL] cancel after {delay:.2f} s left an output file")
             ok = False
+        retry_start = time.monotonic()
         worker.send(request(2, folder, reference, transcript, text, seed, f"after-{delay}"))
         again, later = worker.wait_done(2, args.timeout)
+        retry_time = time.monotonic() - retry_start
+        late = sum(event.get("id") == 1 for event in later)
         alive = worker.process.poll() is None
         worker.stop()
         if again is None or again.get("status") != "ok":
@@ -326,11 +329,12 @@ def cancel_matrix(args, folder, reference, transcript) -> bool:
         same = digest == expected
         # A matching retry alone could hide a failed or late cancellation.
         passed = cancellation_passed(done["status"], answer, alive, same, leftover.exists())
+        passed = passed and late == 0
         ok = ok and passed
         grace = "within" if answer <= 2.0 else "OUTSIDE"
         print(f"[{'PASS' if passed else 'FAIL'}] cancel after {delay:4.2f} s during '{stage}': {done['status']} in "
               f"{answer:.2f} s ({grace} the standalone 2 s target), next render {'matches' if same else 'DIFFERS from'} "
-              f"a fresh process, worker alive {alive}")
+              f"a fresh process, worker alive {alive}, retry {retry_time:.2f} s, late events {late}")
     return ok
 
 

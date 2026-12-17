@@ -1,5 +1,7 @@
 # VoiceShadows learning log
 
+[Round 8](../.ai-learning/CRUCIBLE_2026-12-17_R8.md) · The worker now ignores duplicate render IDs already queued, running or waiting for a cancelled request to drain. The shared loader continues after a cancellation. A new take can still wait more than 13 seconds. This is a local sample with one model. Reuse of a completed ID is outside the in-flight duplicate guard.
+
 [Round 7](../.ai-learning/CRUCIBLE_2026-12-17_R7.md) · Build 16 separates cancelled renders from shared audio and model preparation. All ten standalone cancellation trials returned within 0.33 seconds at the reported precision and matched a fresh render on retry. An unresponsive native library can delay queued work after cancellation. Measure time to usable audio, retained memory and app exit while the cancelled loader is still active.
 
 **Round 6 follow-up** · In two standalone eight-delay sweeps, requests sent 2 and 4 seconds into cold startup took 4.99 and 3.03 seconds to cancel, then 5.47 and 3.08 seconds on repeat. All 16 seeded retries matched the fresh reference. Both sweeps correctly exited with failure. The standalone two-second target remains unmet during model loading. The Swift app separately escalates after 300 ms during this phase.

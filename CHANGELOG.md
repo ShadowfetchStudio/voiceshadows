@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The worker now ignores duplicate render IDs already queued, running or waiting for a cancelled request to drain. [Round 8 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R8.md).
+
 Build 16 separates cancelled renders from shared audio and model preparation. All ten standalone cancellation trials returned within 0.33 seconds at the reported precision and matched a fresh render on retry. [Round 7 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R7.md).
 
 The standalone cancellation test now fails on late or incorrect responses even if the next render matches. Four of sixteen replies exceeded two seconds in local model trials.

@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). Expose the remaining model preparation stage while a retry waits. Measure first playable output and peak memory with back-to-back cancellations.
+
 **Round 7 · 1.9.1 build 16** · [Review](CRUCIBLE_2026-12-17_R7.md). Queue a retry immediately after cancellation with the same voice and trim and time the first usable audio. Require one terminal event, no cancelled output and matching audio on the next render.
 
 **Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). Repeat interruption at the ready transition and compare app and worker exit times on the same model. Require no orphan process, no extra clip and exactly one successful retry for each delay.
