@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+All six cancellation trials left the test library empty and generated a playable-length WAV on the next request. [Round 6 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R6.md).
+
 Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window. [Round 5 results and open checks](.ai-learning/CRUCIBLE_2026-12-16_R5.md).
 
 Added a [continuous review](.ai-learning/LEARNING_LOOP.md) with measured baselines, five prioritized experiments and automated checks for missing evidence and stale updates.

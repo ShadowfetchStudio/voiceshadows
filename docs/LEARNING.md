@@ -1,5 +1,7 @@
 # VoiceShadows learning log
 
+[Round 6](../.ai-learning/CRUCIBLE_2026-12-17_R6.md) · All six cancellation trials left the test library empty and generated a playable-length WAV on the next request. Two slow standalone worker cancellations from the earlier eight trials remain open. The scripted retry used another sentence. Keyboard focus and spoken cancellation feedback need separate checks.
+
 [Round 5](../.ai-learning/CRUCIBLE_2026-12-16_R5.md) · Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window. Cancellation before the first phase message and the standalone worker response distribution need more trials.
 
 The [round 4 test record](../.ai-learning/CRUCIBLE_2026-12-16_R4.md) covers the staged executable checks, isolated restarts and open limits. GitHub hosting and macOS Gatekeeper acceptance are separate checks.

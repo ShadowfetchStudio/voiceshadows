@@ -1,5 +1,7 @@
 # Test history
 
+**Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). The standard check passed. Swift Testing reported 130 tests with four opt-in skips. All six additional real-model portable runs passed separately.
+
 **Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window.
 
 Local packaging now checks the main executable before replacing a working copy. See [round 4](CRUCIBLE_2026-12-16_R4.md) for the staging checks and open risks.

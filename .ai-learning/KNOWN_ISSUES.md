@@ -1,5 +1,7 @@
 # Known issues (ranked, unfixed)
 
+**Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). Two slow standalone worker cancellations from the earlier eight trials remain open. The scripted retry used another sentence. Keyboard focus and spoken cancellation feedback need separate checks.
+
 **Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). Cancellation before the first phase message and the standalone worker response distribution need more trials.
 
 Fixed in cycle 2 (1.3.0): quitting during a take, orphaned imports, main-thread file work, unobserved device changes, crash leftovers in the temp folder and outputs, and the engine aborting at exit under `--parent-pipe` (which made generation from the app fail in 1.2.1).

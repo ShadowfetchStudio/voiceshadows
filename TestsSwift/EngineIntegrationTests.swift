@@ -40,13 +40,18 @@ func portableLayoutGeneratesSpeech() async throws {
     if ProcessInfo.processInfo.environment["VOICESHADOWS_CANCEL_LOAD"] == "1" {
         store.keepsEngineLoaded = true
         store.generateSpeech(scriptText: "Cancel this cold start.", settings: settings)
-        let limit = ContinuousClock.now + .seconds(60)
-        while store.isGenerating && !store.generationMessage.contains("Loading Qwen") && ContinuousClock.now < limit {
-            try await Task.sleep(for: .milliseconds(25))
+        // Negative one exercises cancellation before the worker can report its phase.
+        let delay = Int(ProcessInfo.processInfo.environment["VOICESHADOWS_CANCEL_DELAY_MS"] ?? "2000") ?? 2000
+        try #require((-1...60000).contains(delay))
+        if delay >= 0 {
+            let limit = ContinuousClock.now + .seconds(60)
+            while store.isGenerating && !store.generationMessage.contains("Loading Qwen") && ContinuousClock.now < limit {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try #require(store.generationMessage.contains("Loading Qwen"))
+            try await Task.sleep(for: .milliseconds(delay))
+            try #require(store.generationMessage.contains("Loading Qwen"))
         }
-        try #require(store.generationMessage.contains("Loading Qwen"))
-        try await Task.sleep(for: .seconds(2))
-        try #require(store.generationMessage.contains("Loading Qwen"))
         let start = ContinuousClock.now
         store.cancelGeneration()
         while store.isGenerating && ContinuousClock.now - start < .seconds(10) {

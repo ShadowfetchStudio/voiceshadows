@@ -1,5 +1,7 @@
 # VoiceShadows continuous review
 
+**Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). Repeat interruption at the ready transition and compare app and worker exit times on the same model. Require no orphan process, no extra clip and exactly one successful retry for each delay.
+
 Run `python3 -B .ai-learning/loop.py` from the project root to see the next experiments. Start with the first unresolved user risk. Read the cited evidence and [existing lessons](LEARNINGS.md) before changing code. Priority reflects the latest evidence for each case. This plan is separate from the two human scorecards.
 
 ## Run a review

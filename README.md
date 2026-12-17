@@ -1,6 +1,6 @@
 # VoiceShadows
 
-**Source candidate · 1.9.1 build 15** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R5.md). Existing downloads are unchanged.
+**Source candidate · 1.9.1 build 15** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R6.md). Existing downloads are unchanged.
 
 A local voice-cloning text-to-speech studio for Apple silicon Macs. Record or import a short reference of a voice, trim it and check its transcript, then write a script: VoiceShadows speaks it in that voice and saves a 48 kHz, 24-bit mono WAV. Speech is generated with Qwen3-TTS 1.7B Base and MLX Audio. Recording, transcription and generation run on your Mac. Only the one-time engine setup goes online, to download the Python packages and model weights.
 
@@ -228,4 +228,4 @@ See the [third-party component inventory](THIRD_PARTY.md). Third-party component
 
 ## Continuous quality review
 
-[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 5 findings](.ai-learning/CRUCIBLE_2026-12-16_R5.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
+[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 6 findings](.ai-learning/CRUCIBLE_2026-12-17_R6.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
