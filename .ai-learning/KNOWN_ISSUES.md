@@ -1,5 +1,7 @@
 # Known issues (ranked, unfixed)
 
+**[Round 13 · Studio endurance](CRUCIBLE_2026-12-17_R13.md)** · Tail latency rose late in the run. Neither the cause nor performance during live inference is established. No microphone, voice model or live listening trial was used.
+
 **Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). Native preparation can still delay the next render. A retry after a silent loading worker waits up to two seconds. The real reader stall under memory pressure and both model variants was not measured.
 
 **Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). Native preparation can still delay the next render. The ID queue still grows while blocked. Retry speed and cancellation under sustained pressure need more work.

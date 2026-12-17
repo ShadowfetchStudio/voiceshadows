@@ -1,5 +1,7 @@
 # Test history
 
+**[Round 13 · Studio endurance](CRUCIBLE_2026-12-17_R13.md)** · The 600-second optimized run completed 293 save, restore, audio and reopen cycles on 128 synthetic clips. The test checked selected trims, settings, availability and waveform results after repeated work. Five additional runs each passed the two audition and restoration checks, including a missing audio file. Peak resident memory reached 46.4 MiB by cycle 30 and held through cycle 293. Cumulative p95 cycle latency measured 60.6 ms at cycle 30, 46.2 ms at cycle 120 and 92.5 ms overall. The test process used 6.96 CPU seconds. These numbers cover a scripted cycle on a shared Mac.
+
 **[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Eight isolated engine and workflow tests passed. A second selection passed 14 tests including restoring a clip after relaunch, missing audio and search selection. The selections overlap. A synthetic returning generation took one action. No live voice or model was used.
 
 **Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). 133 Swift tests passed with four opt-in skips, plus the stress checks, all worker checks and the warnings-as-errors release build. Worker checks without MLX skipped only the two MLX checks. Thread Sanitizer passed 31 focused engine, lifecycle and workflow tests with no reports. The model smoke produced 1.478 seconds of mono 48 kHz PCM24.

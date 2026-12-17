@@ -1,5 +1,7 @@
 # VoiceShadows continuous review
 
+**[Round 13 · Studio endurance](CRUCIBLE_2026-12-17_R13.md)** · Repeat the same 128-clip workload on a quiet Mac. Report separate windows for file writes, preview preparation and library reopen. Time audition and recovery with a returning user.
+
 **[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Compare three takes with a search filter active. Reopen the library and verify that exporting the chosen take preserves its original audio after a trim change.
 
 **Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). Cancel real BF16 and 8-bit loads under memory pressure and record reader stalls against the two-second grace. Time the five core jobs with a person, including real on-device recognition.
