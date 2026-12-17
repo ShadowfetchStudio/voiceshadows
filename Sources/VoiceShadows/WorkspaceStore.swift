@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Foundation
+import Speech
 import UniformTypeIdentifiers
 
 /// A follow-up the banner offers next to its message.
@@ -112,6 +113,9 @@ final class WorkspaceStore: ObservableObject {
     private var pendingEdit: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
     var transcriber: @Sendable (URL) async throws -> String = { try await OnDeviceTranscriber.transcribe(url: $0) }
+    /// Whether on-device recognition may start without asking. A new import is transcribed at
+    /// once only then: importing never raises the permission prompt by itself.
+    var transcribesWithoutAsking: () -> Bool = { SFSpeechRecognizer.authorizationStatus() == .authorized }
     @Published private(set) var saveFailure: String?
 
     static let keepEngineLoadedDefaultsKey = "keepEngineLoaded"
@@ -383,7 +387,17 @@ final class WorkspaceStore: ObservableObject {
                 let progress = total > 1 ? " (\(index + 1) of \(urls.count))" : ""
                 if await importAudioFile(from: url, progress: progress) == nil { failed.append(url) }
             }
-            guard total > 1 else { return }
+            guard total > 1 else {
+                // One new voice: start on the words while the person checks the trim, the way
+                // they would next choose Transcribe on Mac. Several voices wait for review.
+                if failed.isEmpty, let ref = selectedReference, ref.transcript.isEmpty, ref.isDurationValid,
+                   transcribesWithoutAsking() {
+                    let imported = statusBanner
+                    autoTranscribeSelected()
+                    if isTranscribing, let imported { statusBanner = imported + " Transcribing it on this Mac…" }
+                }
+                return
+            }
             let count = total - failed.count
             if failed.isEmpty {
                 statusBanner = "Imported \(count) voices. Review each transcript in Voice Editor."

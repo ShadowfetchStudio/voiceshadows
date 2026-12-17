@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+A loading worker that answers a cancellation late now stays loaded for the next take. Cancelled requests leave the worker queue at once. A single imported voice starts transcribing on this Mac when speech recognition is already allowed. [Round 12 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R12.md).
+
 Cancelling queued voice requests now releases their request bodies even while model preparation blocks the main worker. [Round 11 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R11.md).
 
 A retry queued behind a cancelled request's native preparation is now acknowledged at once instead of waiting silently for that preparation to end. [Round 10 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R10.md).

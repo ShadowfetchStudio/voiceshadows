@@ -172,6 +172,47 @@ def answer(ident, status):
     #expect(fixture.store.generatedClips.isEmpty)
 }
 
+/// Round 12: native checkpoint loading can hold up the engine's request reader for a few hundred
+/// milliseconds. Round 10 measured 203 ms against the app's 300 ms loading escalation. A worker that
+/// answers the cancellation late but within the normal grace is still preparing the model for the
+/// next take and must stay loaded. The person still gets control back at once.
+@MainActor @Test func lateCancelAnswerDuringLoadKeepsThePreparingWorker() async throws {
+    let fixture = try await GenerationFixture(warm: true, worker: "exit 1")
+    defer { fixture.cleanUp() }
+    try installEngine(fixture, #"""
+    for request in requests():
+        prepared = request["reference"] + ".prepared"
+        if os.path.exists(prepared):
+            shutil.copyfile(request["reference"], request["output"])
+            answer(request["id"], "ok")
+            continue
+        event(type="progress", id=request["id"], phase="loading", message="Loading")
+        cancel = json.loads(sys.stdin.buffer.readline())
+        time.sleep(0.45)  # the reader waits for native loading to yield
+        event(type="done", id=cancel["id"], status="cancelled")
+        open(prepared, "w").close()
+    os._exit(130)
+    """#)
+    let store = fixture.store
+    fixture.start()
+    try await fixture.wait { store.generationMessage == "Loading" }
+    let pid = try #require(store.engineWorker.processIdentifier)
+    let start = ContinuousClock.now
+    store.cancelGeneration()
+    try await fixture.wait { !store.isGenerating }
+    let elapsed = ContinuousClock.now - start
+    print("Late loading cancellation answer: control returned after", elapsed)
+    #expect(elapsed < .seconds(1.5))
+    #expect(store.statusBanner?.contains("cancelled") == true)
+    try fixture.checkNoClip()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(store.engineWorker.processIdentifier == pid, "A responsive loading worker was stopped")
+    store.retryLastGeneration()
+    try await fixture.wait { !store.isGenerating }
+    #expect(store.generatedClips.count == 1, "\(store.errorBanner ?? "")")
+    #expect(store.engineWorker.launchCount == 1, "The retry started a cold worker")
+}
+
 /// Native model loading can block Python's interrupt handler. No audio exists at
 /// this stage, and an unresponsive cold worker has no reusable loaded model.
 @MainActor @Test func cancelDuringBlockedModelLoadReleasesTheSlotAndRetries() async throws {

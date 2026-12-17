@@ -9,7 +9,6 @@ import json
 import math
 import os
 from pathlib import Path
-import queue
 import re
 import shutil
 import signal
@@ -889,14 +888,13 @@ class Worker:
         self.runtime_dir = runtime_dir
         self.models = models or ModelCache()
         self.render = render or synthesize
-        # SimpleQueue.get is atomic: an interrupt either returns the request or leaves it queued.
-        self.requests = queue.SimpleQueue()
         self.lock = threading.Lock()
+        self.arrived = threading.Condition(self.lock)
         self.current = None
-        # Queue only IDs. Cancellation can release the request body while
-        # the main thread is blocked in native model preparation.
+        # The queue itself, in arrival order. Cancelling a queued request removes it here at once,
+        # so nothing it carried, not even its ID, waits for a main thread blocked in native
+        # model preparation.
         self.queued = {}
-        self.cancelled = set()
         self.loading = False
         self.detached_id = None
         self.models.loading_scope = self.loading_scope
@@ -933,14 +931,14 @@ class Worker:
         if kind == "render":
             with self.lock:
                 # One request owns the ID until the main thread drains it.
-                if ident in (self.current, self.detached_id) or ident in self.queued or ident in self.cancelled:
+                if ident in (self.current, self.detached_id) or ident in self.queued:
                     return
                 self.queued[ident] = message
+                self.arrived.notify()
                 if self.detached_id is not None:
                     # The main thread is still finishing a cancelled request's native preparation.
                     # Say so now. This request's own events follow once that preparation ends.
                     emit("progress", id=ident, completed=0, total=1, message=WAITING_FOR_PREPARATION)
-            self.requests.put(ident)
         elif kind == "cancel":
             with self.lock:
                 if ident == self.current:
@@ -953,7 +951,6 @@ class Worker:
                 elif ident in self.queued:
                     # Answer at once. The main thread may be busy loading the model.
                     del self.queued[ident]
-                    self.cancelled.add(ident)
                     emit("done", id=ident, status="cancelled")
 
     def read(self, descriptor: int) -> None:
@@ -973,22 +970,27 @@ class Worker:
         finally:
             stop_after_parent_exit()
 
+    def next_request(self) -> tuple[int, dict]:
+        """Waits for the oldest queued request and makes it current in one step under the lock.
+
+        An interrupt raised while waiting leaves the queue unchanged."""
+        with self.arrived:
+            while not self.queued:
+                self.arrived.wait()
+            ident = next(iter(self.queued))
+            self.current = ident
+            return ident, self.queued.pop(ident)
+
     def run(self) -> None:
         while True:
             try:
-                ident = self.requests.get()
+                ident, message = self.next_request()
             except KeyboardInterrupt:
                 continue  # a cancel that arrived after its request finished
-            self.handle(ident)
+            self.handle(ident, message)
 
-    def handle(self, ident: int) -> None:
+    def handle(self, ident: int, message: dict) -> None:
         global REQUEST_ID
-        with self.lock:
-            if ident in self.cancelled:
-                self.cancelled.discard(ident)
-                return
-            message = self.queued.pop(ident)
-            self.current = ident
         finished = False
         try:
             REQUEST_ID = ident

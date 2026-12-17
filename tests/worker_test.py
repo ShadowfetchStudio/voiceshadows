@@ -419,7 +419,34 @@ def test_cancel_releases_queued_payload_before_native_load_finishes():
     print(f"[PASS] Cancelled backlog retained {retained} Python bytes before draining")
 
 
+def test_cancelled_backlog_stays_bounded_while_native_load_blocks():
+    # Round 12: a person who keeps pressing Generate and Cancel while the model loads sent one
+    # render and one cancel each time. Every cancelled ID stayed in the queue and in a reserved
+    # set until the blocked main thread drained it, so the backlog grew with every press.
+    import tracemalloc
+
+    protocol = engine.PROTOCOL
+    with tempfile.TemporaryDirectory(prefix="vs-backlog-") as tmp, open(os.devnull, "w") as discard:
+        worker = engine.Worker(Path(tmp))
+        engine.PROTOCOL = discard  # 20,000 acknowledgements, none of them retained
+        tracemalloc.start()
+        try:
+            samples = []
+            for ident in range(1000, 21000):
+                worker.receive(json.dumps({"type": "render", "id": ident}).encode())
+                worker.receive(json.dumps({"type": "cancel", "id": ident}).encode())
+                if ident in (1999, 20999):
+                    samples.append(tracemalloc.get_traced_memory()[0])
+        finally:
+            tracemalloc.stop()
+            engine.PROTOCOL = protocol
+    growth = samples[1] - samples[0]
+    assert growth < 16 * 1024, f"19,000 cancelled requests left {growth} bytes queued before draining"
+    print(f"[PASS] 19,000 more cancelled requests grew the blocked worker's backlog by {growth} bytes")
+
+
 if __name__ == "__main__":
+    test_cancelled_backlog_stays_bounded_while_native_load_blocks()
     test_cancel_releases_queued_payload_before_native_load_finishes()
     test_cancellation_matrix_rejects_false_success()
     test_request_arguments_match_command_line_defaults()

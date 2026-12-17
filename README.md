@@ -1,16 +1,17 @@
 # VoiceShadows
 
-**Source candidate · 1.9.1 build 20** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R11.md). Existing downloads are unchanged.
+**Source candidate · 1.9.1 build 21** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R12.md) · 69/100, certification blocked. Existing downloads are unchanged.
 
 A local voice-cloning text-to-speech studio for Apple silicon Macs. Record or import a short reference of a voice, trim it and check its transcript, then write a script: VoiceShadows speaks it in that voice and saves a 48 kHz, 24-bit mono WAV. Speech is generated with Qwen3-TTS 1.7B Base and MLX Audio. Recording, transcription and generation run on your Mac. Only the one-time engine setup goes online, to download the Python packages and model weights.
 
-Current version: **1.9.1** (build 19). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
+Current version: **1.9.1** (build 21). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
 
 [1.9.1 Crucible Round 2 check](.ai-learning/CRUCIBLE_2026-12-16_R2.md) · [1.9 Crucible release check](.ai-learning/CRUCIBLE_2026-12-16.md) · [1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
 
 ## What's new in 1.9.1
 
-- Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window.
+- Import one voice and, if speech recognition is already allowed, VoiceShadows starts **Transcribe on Mac** for you. Importing never asks for that permission by itself.
+- Cancelling during model loading returns control within about 300 ms. A worker that answers within the normal two-second window stays loaded, so the next take reuses the loading model. One that stays silent is stopped. Warm requests keep their normal cancellation window.
 
 - On-device transcription can now be canceled with an inline **Cancel** button or **⌘.**, and times out cleanly after 90 seconds instead of stalling.
 - Fixed a warm-engine shutdown race that could respawn a second engine worker, hardened Python worker JSON request validation, and rejected sub-8 kHz audio imports.
@@ -177,7 +178,7 @@ Use headphones with VoiceOver to keep spoken feedback out of the microphone. In 
 
 1. Record 12–25 seconds of one speaker in a quiet space. Use a natural pace. If Check Mic reports digital silence, check the hardware mute switch and connection, select the intended input and try again. If it reports clipping, lower the input gain and record a fresh take.
 2. Select 3–45 seconds and play the selection. Listen for cut-off consonants, music or a second speaker. The suggested interval uses changes in level, pauses and clipping, so review it by ear. A new import preserves both stereo channels. If an older import lost audio during conversion, import the original again.
-3. Match the transcript to the selection, including repeated words. A trim change preserves your text and prompts a review. Edit it, run **Transcribe on Mac** or choose **Words Match** after checking the audio.
+3. Match the transcript to the selection, including repeated words. A trim change preserves your text and prompts a review. Edit it, run **Transcribe on Mac** or choose **Words Match** after checking the audio. A single new import starts transcribing on its own when speech recognition is already allowed. Check its words the same way.
 4. Start with Precision Enunciation. **Studio Clean** reduces rumble and trims dead air relative to the recording level to protect soft words. It gives quiet voices extra gain only when it finds a clear difference between speech and pauses. **MP3 enhancement** on Auto boosts upper frequencies only for imported MP3s. Choose Off to compare without the boost. Increase the repetition penalty above 1.50 only if syllables repeat.
 5. Compare changes using the same seed. A blank seed chooses a new value for each take and saves it with the clip. **Restore** uses the current trim and transcript of the original voice. Output can vary after editing the voice or changing the model or app version. **Clip actions → Reuse Script** keeps the current voice and controls.
 
@@ -228,4 +229,4 @@ See the [third-party component inventory](THIRD_PARTY.md). Third-party component
 
 ## Continuous quality review
 
-[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 11 findings](.ai-learning/CRUCIBLE_2026-12-17_R11.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
+[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 12 findings](.ai-learning/CRUCIBLE_2026-12-17_R12.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.

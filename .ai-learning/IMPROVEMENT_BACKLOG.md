@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). Cancel real BF16 and 8-bit loads under memory pressure and record reader stalls against the two-second grace. Time the five core jobs with a person, including real on-device recognition.
+
 **Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). Measure acknowledgement and retry times during sustained memory pressure across both model variants. Verify bounded resident memory and no stale output after every cancellation.
 
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). Repeat the consecutive cancellation trials with the 8-bit model and under heavier load. Record reader-thread stalls against the 300 ms loading escalation.

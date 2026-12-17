@@ -146,6 +146,9 @@ final class EngineWorker {
         let process: Process
         let input: FileHandle
         let diagnostics = DiagnosticTail()
+        /// A cancellation sent while the model loaded that the engine has not answered yet.
+        /// Main actor only.
+        var unansweredCancel: Int?
 
         init(launch: Launch, process: Process, input: FileHandle) {
             self.launch = launch
@@ -254,13 +257,34 @@ final class EngineWorker {
             return
         }
         escalation?.cancel()
-        // The Python interrupt can be delayed by native checkpoint loading.
-        // Allow a cooperative exit first. Keep the normal grace for warm work
-        // and older engines that do not report a loading phase.
-        let grace = request.loadingModel ? min(cancelGrace, .milliseconds(300)) : cancelGrace
+        if request.loadingModel {
+            cancelDuringLoading(request, on: instance)
+            return
+        }
+        // Warm work and older engines that do not report a loading phase get the normal grace.
+        let grace = cancelGrace
         escalation = Task { [weak self] in
             do { try await Task.sleep(for: grace) } catch { return }
             guard let self, let pending = self.pending, pending.id == request.id, let instance = pending.instance else { return }
+            self.stop(instance, force: true)
+        }
+    }
+
+    /// The engine answers a cancellation during loading from its reader thread, and native
+    /// checkpoint loading can hold that thread up for a few hundred milliseconds. The person gets
+    /// control back after a short wait either way. The worker is stopped only if it stays silent
+    /// for the whole normal grace: one that answers is still preparing the model for the next take.
+    private func cancelDuringLoading(_ request: Pending, on instance: Instance) {
+        instance.unansweredCancel = request.id
+        let release = min(cancelGrace, .milliseconds(300)), grace = cancelGrace
+        escalation = Task { [weak self] in
+            do { try await Task.sleep(for: release) } catch { return }
+            guard let self, let pending = self.pending, pending.id == request.id else { return }
+            self.finish(Outcome(exitCode: 130, engineError: pending.engineError, diagnostics: instance.diagnostics.text))
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, instance.unansweredCancel == request.id else { return }
             self.stop(instance, force: true)
         }
     }
@@ -375,6 +399,7 @@ final class EngineWorker {
     }
 
     private func receive(_ event: EngineEvent, from source: Instance) {
+        if event.type == "done", event.id == source.unansweredCancel { source.unansweredCancel = nil }
         guard let request = pending, request.instance === source, event.id == request.id else { return }
         pending?.answered = true
         switch event.type {

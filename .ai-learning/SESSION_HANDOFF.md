@@ -1,5 +1,7 @@
 # VoiceShadows session handoff
 
+**Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). A loading worker that answers a cancellation late now stays loaded for the next take. Cancelled requests leave the worker queue at once. A single imported voice starts transcribing on this Mac when speech recognition is already allowed. Native preparation can still delay the next render. A retry after a silent loading worker waits up to two seconds. The real reader stall under memory pressure and both model variants was not measured.
+
 **Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). Cancelling queued voice requests now releases their request bodies even while model preparation blocks the main worker. Native preparation can still delay the next render. The ID queue still grows while blocked. Retry speed and cancellation under sustained pressure need more work.
 
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). A retry queued behind a cancelled request's native preparation is now acknowledged at once instead of waiting silently for that preparation to end. Only the BF16 model was measured. A reader-thread stall of up to 203 ms was observed during loading, close to the app's 300 ms escalation.

@@ -1,5 +1,7 @@
 # Test history
 
+**Round 12 · 1.9.1 build 21** · [Review](CRUCIBLE_2026-12-17_R12.md). 133 Swift tests passed with four opt-in skips, plus the stress checks, all worker checks and the warnings-as-errors release build. Worker checks without MLX skipped only the two MLX checks. Thread Sanitizer passed 31 focused engine, lifecycle and workflow tests with no reports. The model smoke produced 1.478 seconds of mono 48 kHz PCM24.
+
 **Round 11 · 1.9.1 build 20** · [Review](CRUCIBLE_2026-12-17_R11.md). 130 Swift tests passed. The synthetic worker protocol, audio checks, warnings-as-errors build and model smoke passed. The model produced 1.478 seconds of mono 48 kHz PCM24. Five consecutive-cancellation trials had no late events or output leftovers.
 
 **Round 10 · 1.9.1 build 19** · [Review](CRUCIBLE_2026-12-17_R10.md). 130 Swift tests with four opt-in skips, both new worker tests and the model check passed with 48 kHz PCM24 output. Nine real BF16 consecutive cancellation trials passed with matching retries and zero late events.
