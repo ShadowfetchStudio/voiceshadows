@@ -1,5 +1,7 @@
 # Project profile
 
+**Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). Cancelled voice jobs keep their ID reserved until the detached worker finishes draining.
+
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). The worker now ignores duplicate render IDs already queued, running or waiting for a cancelled request to drain.
 
 **Round 7 · 1.9.1 build 16** · [Review](CRUCIBLE_2026-12-17_R7.md). Build 16 separates cancelled renders from shared audio and model preparation. All ten standalone cancellation trials returned within 0.33 seconds at the reported precision and matched a fresh render on retry.

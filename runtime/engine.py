@@ -893,7 +893,7 @@ class Worker:
         self.queued = set()
         self.cancelled = set()
         self.loading = False
-        self.detached = False
+        self.detached_id = None
         self.models.loading_scope = self.loading_scope
 
     @contextmanager
@@ -907,8 +907,8 @@ class Worker:
         finally:
             with self.lock:
                 self.loading = False
-                detached = self.detached
-                self.detached = False
+                detached = self.detached_id is not None
+                self.detached_id = None
             if detached and not isinstance(sys.exc_info()[1], EngineShutdown):
                 raise DetachedRender() from None
 
@@ -928,7 +928,7 @@ class Worker:
         if kind == "render":
             with self.lock:
                 # One request owns the ID until the main thread drains it.
-                if ident == self.current or ident in self.queued or ident in self.cancelled:
+                if ident in (self.current, self.detached_id) or ident in self.queued or ident in self.cancelled:
                     return
                 self.queued.add(ident)
             self.requests.put(message)
@@ -936,7 +936,7 @@ class Worker:
             with self.lock:
                 if ident == self.current:
                     if self.loading:
-                        self.detached = True
+                        self.detached_id = ident
                         self.current = None
                         emit("done", id=ident, status="cancelled")
                     else:

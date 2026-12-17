@@ -178,7 +178,7 @@ def test_cancel_during_native_load_cannot_publish_or_answer_twice():
     with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
         worker = WorkerProcess(Path(tmp))
         try:
-            for ident, text in [(1, "load"), (3, "load-fail")]:
+            for ident, text in [(0, "load"), (3, "load-fail")]:
                 worker.render(ident, text)
                 worker.next_event(5)
                 assert worker.next_event(5)["message"] == "native load"
@@ -186,6 +186,7 @@ def test_cancel_during_native_load_cannot_publish_or_answer_twice():
                 worker.send({"type": "cancel", "id": ident})
                 _, done = worker.until_done(ident, timeout=0.9)
                 assert done["status"] == "cancelled"
+                worker.render(ident, "duplicate after cancel")
                 worker.render(ident + 1, "next")
                 events, retry = worker.until_done(ident + 1)
                 assert retry["status"] == "ok"

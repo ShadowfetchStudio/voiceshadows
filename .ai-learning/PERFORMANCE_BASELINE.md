@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). App cancellation peaked at 23.85 ms. The standalone worker acknowledged within 0.17 s. A retry still took up to 19.94 s.
+
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). Ten real offline model trials cancelled at delays from zero to 12 seconds. All replies rounded to 0.00 s at two decimals. Matching audio on retry took 2.35 to 13.56 s, including any remaining preparation. No late events were observed. Four Swift cold-load checks reported 22 to 55 ms to cancel.
 
 **Round 7 · 1.9.1 build 16** · [Review](CRUCIBLE_2026-12-17_R7.md). The fresh standalone sweep used 0, 0.1, 0.3, 0.6, 1, 2, 4, 8, 10 and 12 seconds. Eight replies rounded to 0.00 seconds, then two during synthesis took 0.33 and 0.21 seconds. The Swift client also cancelled immediately, at loading and 2 and 4 seconds into loading. The waits were 24.2, 47.0, 24.5, 20.6 ms respectively. Each subsequent render produced a WAV. These intervals measure acknowledgement. Initialization can still consume resources and delay the next render.

@@ -1,10 +1,10 @@
 # VoiceShadows
 
-**Source candidate · 1.9.1 build 17** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R8.md). Existing downloads are unchanged.
+**Source candidate · 1.9.1 build 18** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R9.md). Existing downloads are unchanged.
 
 A local voice-cloning text-to-speech studio for Apple silicon Macs. Record or import a short reference of a voice, trim it and check its transcript, then write a script: VoiceShadows speaks it in that voice and saves a 48 kHz, 24-bit mono WAV. Speech is generated with Qwen3-TTS 1.7B Base and MLX Audio. Recording, transcription and generation run on your Mac. Only the one-time engine setup goes online, to download the Python packages and model weights.
 
-Current version: **1.9.1** (build 17). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
+Current version: **1.9.1** (build 18). Releases are source only, so there is no prebuilt app to download. See [Build and run from source](#build-and-run-from-source).
 
 [1.9.1 Crucible Round 2 check](.ai-learning/CRUCIBLE_2026-12-16_R2.md) · [1.9 Crucible release check](.ai-learning/CRUCIBLE_2026-12-16.md) · [1.8 mic, VoiceOver and inference results](docs/1.8-REVIEW.md) · [1.7 render recovery and script saving](docs/1.7-REVIEW.md) · [1.6 engineering report and editor screenshots](docs/1.6-REVIEW.md) · [See the 1.5 workflow scorecard and comparison](docs/PRODUCT-EXCELLENCE.md) · [See the 1.4 design comparison and test results](docs/1.4-REVIEW.md)
 
@@ -228,4 +228,4 @@ See the [third-party component inventory](THIRD_PARTY.md). Third-party component
 
 ## Continuous quality review
 
-[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 8 findings](.ai-learning/CRUCIBLE_2026-12-17_R8.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
+[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 9 findings](.ai-learning/CRUCIBLE_2026-12-17_R9.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.

@@ -1,5 +1,7 @@
 # VoiceShadows session handoff
 
+**Round 9 · 1.9.1 build 18** · [Review](CRUCIBLE_2026-12-17_R9.md). Cancelled voice jobs keep their ID reserved until the detached worker finishes draining. Model preparation can outlive the request and delay the next take. A single local model does not cover every runtime.
+
 **Round 8 · 1.9.1 build 17** · [Review](CRUCIBLE_2026-12-17_R8.md). The worker now ignores duplicate render IDs already queued, running or waiting for a cancelled request to drain. The shared loader continues after a cancellation. A new take can still wait more than 13 seconds. This is a local sample with one model. Reuse of a completed ID is outside the in-flight duplicate guard.
 
 **Round 7 · 1.9.1 build 16** · [Review](CRUCIBLE_2026-12-17_R7.md). Build 16 separates cancelled renders from shared audio and model preparation. All ten standalone cancellation trials returned within 0.33 seconds at the reported precision and matched a fresh render on retry. An unresponsive native library can delay queued work after cancellation. Measure time to usable audio, retained memory and app exit while the cancelled loader is still active.
