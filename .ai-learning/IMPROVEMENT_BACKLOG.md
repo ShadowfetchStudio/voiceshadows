@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 7 · 1.9.1 build 16** · [Review](CRUCIBLE_2026-12-17_R7.md). Queue a retry immediately after cancellation with the same voice and trim and time the first usable audio. Require one terminal event, no cancelled output and matching audio on the next render.
+
 **Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). Repeat interruption at the ready transition and compare app and worker exit times on the same model. Require no orphan process, no extra clip and exactly one successful retry for each delay.
 
 **Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). [Five follow-up experiments](LEARNING_LOOP.md) include a decision check for each pass. Cancellation before the first phase message and the standalone worker response distribution need more trials.

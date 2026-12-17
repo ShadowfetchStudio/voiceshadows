@@ -29,6 +29,12 @@ import engine
 def render(args, models):
     text = args.script_file.read_text()
     engine.emit("progress", completed=0, total=1, message="rendering " + text)
+    if text in ("load", "load-fail"):
+        with models.loading_scope():
+            engine.emit("progress", message="native load")
+            time.sleep(1.5)
+            if text == "load-fail":
+                raise RuntimeError("late loader failure")
     if text == "fail":
         raise ValueError("Synthetic failure")
     if text == "stall":
@@ -168,6 +174,28 @@ def test_worker_cancels_in_process_and_stays_warm():
     print("[PASS] Cancel stops one render in under a second and the same worker serves the next")
 
 
+def test_cancel_during_native_load_cannot_publish_or_answer_twice():
+    with tempfile.TemporaryDirectory(prefix="vs-worker-") as tmp:
+        worker = WorkerProcess(Path(tmp))
+        try:
+            for ident, text in [(1, "load"), (3, "load-fail")]:
+                worker.render(ident, text)
+                worker.next_event(5)
+                assert worker.next_event(5)["message"] == "native load"
+                worker.send({"type": "cancel", "id": ident})
+                worker.send({"type": "cancel", "id": ident})
+                _, done = worker.until_done(ident, timeout=0.9)
+                assert done["status"] == "cancelled"
+                worker.render(ident + 1, "next")
+                events, retry = worker.until_done(ident + 1)
+                assert retry["status"] == "ok"
+                assert all(e.get("id") == ident + 1 for e in events), events
+                assert not (Path(tmp) / f"out-{ident}.wav").exists()
+        finally:
+            worker.close()
+    print("[PASS] Cancel detaches a render from native loading and suppresses late output")
+
+
 def test_background_worker_cancellation():
     # Background shells may ignore SIGINT. exec preserves that disposition.
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -293,6 +321,7 @@ if __name__ == "__main__":
     test_worker_reports_errors_and_keeps_serving()
     test_worker_cancels_in_process_and_stays_warm()
     test_background_worker_cancellation()
+    test_cancel_during_native_load_cannot_publish_or_answer_twice()
     test_worker_cancels_a_queued_request_immediately()
     test_worker_exits_when_lifeline_closes()
     print("ALL WORKER TESTS PASSED.")

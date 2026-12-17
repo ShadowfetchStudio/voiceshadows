@@ -2,7 +2,7 @@
 """VoiceShadows local high-fidelity voice cloning engine (Qwen3-TTS 1.7B Base on MLX)."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import errno
 import gc
 import json
@@ -625,6 +625,7 @@ class ModelCache:
 
     def __init__(self, loader=None):
         self.loader = loader or load_voice_model
+        self.loading_scope = nullcontext
         self.model = None
         self.identity = None
         self.draws = 0
@@ -658,10 +659,12 @@ class ModelCache:
         if seed is not None:
             mx.random.seed(seed)
         start = mx.random.state[0]
-        model = self.loader(runtime_dir / "model")
-        self.draws = count_random_draws(start, mx.random.state[0])
-        self.model, self.identity = model, identity
-        self.loads += 1
+        # This scope must never synthesize, emit request events or publish files.
+        with self.loading_scope():
+            model = self.loader(runtime_dir / "model")
+            self.draws = count_random_draws(start, mx.random.state[0])
+            self.model, self.identity = model, identity
+            self.loads += 1
         return model
 
 
@@ -708,12 +711,15 @@ def synthesize(args, models: ModelCache | None = None) -> None:
     with redirect_stdout(sys.stderr):
         if len(transcript) > 2_500:
             raise ValueError("Keep the reference transcript to 2,500 characters or fewer.")
-        source, source_rate = read_segment(args.reference, args.trim_start, args.trim_end)
-        mp3_opt = should_enhance_mp3(args.reference, args.mp3_optimize)
-        source = prepare_reference(source, source_rate, clean=args.clean_audio, enhance=mp3_opt)
+        # Interrupting a first import can leave native audio modules only partly
+        # initialized. Finish this read-only step before accepting another render.
+        with models.loading_scope():
+            source, source_rate = read_segment(args.reference, args.trim_start, args.trim_end)
+            mp3_opt = should_enhance_mp3(args.reference, args.mp3_optimize)
+            source = prepare_reference(source, source_rate, clean=args.clean_audio, enhance=mp3_opt)
 
-        import numpy as np
-        import soundfile as sf
+            import numpy as np
+            import soundfile as sf
 
         def announce_loading():
             emit("progress", phase="loading", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
@@ -722,7 +728,8 @@ def synthesize(args, models: ModelCache | None = None) -> None:
         loading = models.model is None
         if loading:
             announce_loading()  # before the slow MLX import
-        import mlx.core as mx
+        with models.loading_scope():
+            import mlx.core as mx
 
         model = models.get(runtime_dir, seed=args.seed, announce=None if loading else announce_loading)
         if loading or models.loads != previous_loads:
@@ -858,6 +865,10 @@ def request_arguments(message: dict, runtime_dir: Path) -> SimpleNamespace:
     )
 
 
+class DetachedRender(BaseException):
+    """The reader already terminated this request while its shared model loaded."""
+
+
 class Worker:
     """Serve render requests one at a time with the model kept in memory.
 
@@ -866,8 +877,9 @@ class Worker:
     request carries its id, and each request ends with {"type": "done", "id": n, "status": ...},
     where status is ok, error or cancelled. A cancel interrupts the render between Python steps,
     the same way SIGTERM interrupts a one-shot run. The model itself is never modified by a
-    render, so the worker stays usable. If the main thread is stuck in native code the app stops
-    the whole process instead. EOF on stdin is the lifeline: the worker exits.
+    render, so the worker stays usable. During audio preparation or checkpoint loading, a
+    cancellation irrevocably detaches the render. Native initialization may still finish
+    before the next queued request starts. The app can stop an unresponsive worker. EOF on stdin is the lifeline: the worker exits.
     """
 
     def __init__(self, runtime_dir: Path, models: ModelCache | None = None, render=None):
@@ -880,6 +892,25 @@ class Worker:
         self.current = None
         self.queued = set()
         self.cancelled = set()
+        self.loading = False
+        self.detached = False
+        self.models.loading_scope = self.loading_scope
+
+    @contextmanager
+    def loading_scope(self):
+        # Loading is shared work. The cancellation decision and the transition
+        # to synthesis must be mutually exclusive, even if the loader fails.
+        with self.lock:
+            self.loading = True
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.loading = False
+                detached = self.detached
+                self.detached = False
+            if detached and not isinstance(sys.exc_info()[1], EngineShutdown):
+                raise DetachedRender() from None
 
     def receive(self, line: bytes) -> None:
         """Runs on the reader thread."""
@@ -901,7 +932,12 @@ class Worker:
         elif kind == "cancel":
             with self.lock:
                 if ident == self.current:
-                    _thread.interrupt_main()
+                    if self.loading:
+                        self.detached = True
+                        self.current = None
+                        emit("done", id=ident, status="cancelled")
+                    else:
+                        _thread.interrupt_main()
                 elif ident in self.queued:
                     # Answer at once. The main thread may be busy loading the model.
                     self.queued.discard(ident)
@@ -951,6 +987,10 @@ class Worker:
                 request = request_arguments(message, self.runtime_dir)
                 self.render(request, self.models)
                 status = "ok"
+            except DetachedRender:
+                REQUEST_ID = None
+                release_memory()
+                return
             except KeyboardInterrupt:
                 status = "cancelled"
             except Exception as error:

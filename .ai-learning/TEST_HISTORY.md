@@ -1,5 +1,7 @@
 # Test history
 
+**Round 7 · 1.9.1 build 16** · [Review](CRUCIBLE_2026-12-17_R7.md). The local scripts/check.sh --model run passed the standard Swift run of 130 tests with four opt-in skips, audio and worker checks, warnings-as-errors release build and local synthesis of 1.478 seconds at 48 kHz mono PCM24. The real-model sweeps ran separately.
+
 **Round 6 follow-up** · In two standalone eight-delay sweeps, requests sent 2 and 4 seconds into cold startup took 4.99 and 3.03 seconds to cancel, then 5.47 and 3.08 seconds on repeat. All 16 seeded retries matched the fresh reference. Both sweeps correctly exited with failure. The standalone two-second target remains unmet during model loading. The Swift app separately escalates after 300 ms during this phase.
 
 **Round 6 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-17_R6.md). The standard check passed. Swift Testing reported 130 tests with four opt-in skips. All six additional real-model portable runs passed separately.
