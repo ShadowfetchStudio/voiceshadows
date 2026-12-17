@@ -223,3 +223,7 @@ Add `--whisper-dir` with the path to local Whisper base.en weights for separate 
 VoiceShadows is free and open source, released under the [MIT License](LICENSE).
 
 See the [third-party component inventory](THIRD_PARTY.md). Third-party components keep their own licenses. The speech model weights, MLX Audio and the FFmpeg binary used by the local runtime are not covered by this license; check their licenses before redistributing them.
+
+## Continuous quality review
+
+[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 4 findings](.ai-learning/CRUCIBLE_2026-12-16_R4.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
