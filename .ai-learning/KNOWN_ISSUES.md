@@ -1,5 +1,7 @@
 # Known issues (ranked, unfixed)
 
+**Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). Cancellation before the first phase message and the standalone worker response distribution need more trials.
+
 Fixed in cycle 2 (1.3.0): quitting during a take, orphaned imports, main-thread file work, unobserved device changes, crash leftovers in the temp folder and outputs, and the engine aborting at exit under `--parent-pipe` (which made generation from the app fail in 1.2.1).
 
 1. **Slow renders.** A 90-second gap offers guidance. There is no automatic timeout. Cancel escalates only for the current process while the app remains open. Verify forced shutdown during a real MLX stall. Drafts are now autosaved and restored (Unreleased); a crash loses at most the last second of typing.

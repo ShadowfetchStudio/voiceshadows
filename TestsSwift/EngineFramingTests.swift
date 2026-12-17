@@ -171,3 +171,35 @@ def answer(ident, status):
     #expect(fixture.store.errorBanner != nil)
     #expect(fixture.store.generatedClips.isEmpty)
 }
+
+/// Native model loading can block Python's interrupt handler. No audio exists at
+/// this stage, and an unresponsive cold worker has no reusable loaded model.
+@MainActor @Test func cancelDuringBlockedModelLoadReleasesTheSlotAndRetries() async throws {
+    let fixture = try await GenerationFixture(warm: true, worker: "exit 1")
+    defer { fixture.cleanUp() }
+    try installEngine(fixture, #"""
+    for request in requests():
+        if os.path.exists(request["reference"] + ".again"):
+            shutil.copyfile(request["reference"], request["output"])
+            answer(request["id"], "ok")
+        else:
+            event(type="progress", id=request["id"], phase="loading", message="Starting")
+            time.sleep(12)
+    """#)
+    let store = fixture.store
+    fixture.start()
+    try await fixture.wait { store.generationMessage == "Starting" }
+    let start = ContinuousClock.now
+    store.cancelGeneration()
+    store.cancelGeneration()
+    try await fixture.wait { !store.isGenerating }
+    let elapsed = ContinuousClock.now - start
+    print("Blocked load cancellation", elapsed)
+    #expect(elapsed < .seconds(1.5))
+    #expect(store.statusBanner?.contains("cancelled") == true)
+    try fixture.checkNoClip()
+    try Data().write(to: fixture.source.appendingPathExtension("again"))
+    store.retryLastGeneration()
+    try await fixture.wait { !store.isGenerating }
+    #expect(store.generatedClips.count == 1)
+}

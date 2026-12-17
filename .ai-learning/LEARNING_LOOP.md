@@ -13,7 +13,7 @@ Run `python3 -B .ai-learning/loop.py` from the project root to see the next expe
 
 ## How results change the next run
 
-A blocker remains first until a matched pass addresses it. A numerical change in the wrong direction prompts a repeat under matched conditions. It does not prove a regression by itself. A changed metric, unit, direction or fixture suppresses the delta. Use a new fixture label for a different workload, test duration, sample size, host class or profile. Do not remove or rename a case to clear its history. Keep skipped cases pending. Only humans assign product and release scores.
+Each blocked fixture stays visible until a measured pass matches its metric, unit, direction and fixture. A pass on a second fixture cannot clear the first. Use the listed round and note to recover the original conditions. A numerical change in the wrong direction prompts a repeat under matched conditions. It does not prove a regression by itself. A changed metric, unit, direction or fixture suppresses the delta. Use a new fixture label for a different workload, test duration, sample size, host class or profile. Do not remove or rename a case to clear its history. Keep skipped cases pending. Only humans assign product and release scores.
 
 ## Five experiments from round 4
 
@@ -26,3 +26,15 @@ A blocker remains first until a matched pass addresses it. A numerical change in
 | Certification | Open an existing offline model using a clean test profile with read-only weights. | Confirm an absent model produces an actionable path and no implicit download. |
 
 [Round 4 evidence](CRUCIBLE_2026-12-16_R4.md) · [Append-only observations](experiments.jsonl) · [Open work](IMPROVEMENT_BACKLOG.md)
+
+## Five experiments from round 5
+
+[Evidence and remaining risks](CRUCIBLE_2026-12-16_R5.md). Run the ranked plan first to see any earlier blockers.
+
+| Pass | Next experiment | Decision check |
+| --- | --- | --- |
+| Destruction | Cancel before model load, halfway through loading and on the first ready event. | Require zero new clips and a successful retry at every boundary, including older workers. |
+| Reconstruction | Cancel while switching from cold initialization to a second warm request. | Assert a warm worker retains its PID and stale events never complete a later request. |
+| Acceleration | Compare render latency by script length before and after one hour with fixed weights. | Track settled memory separately from peak allocation and compare seeded audio hashes. |
+| Refinement | Retry the cancelled script from the keyboard with the same voice and trim. | Verify focus returns to the script and assistive feedback announces exactly one cancellation. |
+| Certification | Start the portable app offline with a read-only model directory and no prior preferences. | Check generation works without a write to weights or a network request. |

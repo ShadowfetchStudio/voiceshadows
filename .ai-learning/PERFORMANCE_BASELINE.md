@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). See the minute samples, app process scans and action timings under Acceleration and Refinement.
+
 ## Cycle 2 baseline (2026-12-15, 9082ed6, v1.2.1, this Mac: macOS 27.2.1, Swift 6.4)
 
 Method: release build with a test bundle ID (`com.shadowfetch.voiceshadows.cycle2test`), ad hoc signed, launched three times with `VOICESHADOWS_ROOT` pointing at an empty temporary project. Launch time is measured in-process: `LaunchTrace` (opt-in through `VOICESHADOWS_LAUNCH_TRACE`) writes the time since process start (from `sysctl KERN_PROC_PID`) when the first window appears and when the library finishes opening. Idle CPU is the second `top -l 2 -s 3` sample 10 s after the library opens. RSS is `ps -o rss`. The baseline binary was the 9082ed6 source plus only that trace file. Other agents were building on this Mac at the time, so treat single numbers as noisy.

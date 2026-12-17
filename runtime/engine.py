@@ -716,14 +716,17 @@ def synthesize(args, models: ModelCache | None = None) -> None:
         import soundfile as sf
 
         def announce_loading():
-            emit("progress", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
+            emit("progress", phase="loading", completed=0, total=len(chunks), message="Loading Qwen3-TTS 1.7B Base…")
 
+        previous_loads = models.loads
         loading = models.model is None
         if loading:
             announce_loading()  # before the slow MLX import
         import mlx.core as mx
 
         model = models.get(runtime_dir, seed=args.seed, announce=None if loading else announce_loading)
+        if loading or models.loads != previous_loads:
+            emit("progress", phase="ready", completed=0, total=len(chunks), message="Preparing speech…")
         reference = mx.array(source)
 
         gen_kwargs = {

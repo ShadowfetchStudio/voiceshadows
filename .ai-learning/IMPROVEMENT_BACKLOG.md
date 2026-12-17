@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). [Five follow-up experiments](LEARNING_LOOP.md) include a decision check for each pass. Cancellation before the first phase message and the standalone worker response distribution need more trials.
+
 [Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.
 
 1. Check Increase Contrast, VoiceOver, reduced transparency and Full Keyboard Access with a narrator. Check speech against a quiet-room baseline with headphones. Revisit the grouped timer and level text under VoiceOver.

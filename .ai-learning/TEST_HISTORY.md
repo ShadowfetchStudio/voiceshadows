@@ -1,5 +1,7 @@
 # Test history
 
+**Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window.
+
 Local packaging now checks the main executable before replacing a working copy. See [round 4](CRUCIBLE_2026-12-16_R4.md) for the staging checks and open risks.
 
 The Xcode 27 runner missed a late speech callback because the test relied on two fixed sleeps. The regression now delivers the late result on another task after the real timeout and awaits its completion. The timeout, cancellation and callback assertions remain. The focused test and full check script passed locally. No binary change.

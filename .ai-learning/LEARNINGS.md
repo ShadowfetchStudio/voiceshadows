@@ -1,5 +1,7 @@
 # Learnings (verified)
 
+**Round 5 · 1.9.1 build 15** · [Review](CRUCIBLE_2026-12-16_R5.md). Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window.
+
 [Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.
 
 - Foundation `Process` on macOS does not pass the parent's write end of a stdin `Pipe` to the child. Closing it, or exiting the app, gives the child EOF. Verified by `engineChildSeesEndOfInputOnlyWhenTheAppReleasesItsLifeline`.

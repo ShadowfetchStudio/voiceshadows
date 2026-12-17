@@ -37,6 +37,27 @@ func portableLayoutGeneratesSpeech() async throws {
 
     var settings = SynthesisSettings()
     settings.seedText = "124"
+    if ProcessInfo.processInfo.environment["VOICESHADOWS_CANCEL_LOAD"] == "1" {
+        store.keepsEngineLoaded = true
+        store.generateSpeech(scriptText: "Cancel this cold start.", settings: settings)
+        let limit = ContinuousClock.now + .seconds(60)
+        while store.isGenerating && !store.generationMessage.contains("Loading Qwen") && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(store.generationMessage.contains("Loading Qwen"))
+        try await Task.sleep(for: .seconds(2))
+        try #require(store.generationMessage.contains("Loading Qwen"))
+        let start = ContinuousClock.now
+        store.cancelGeneration()
+        while store.isGenerating && ContinuousClock.now - start < .seconds(10) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let elapsed = ContinuousClock.now - start
+        print("Real cold load cancellation", elapsed)
+        try #require(!store.isGenerating && store.generatedClips.isEmpty)
+        #expect(elapsed < .seconds(1.5))
+        #expect(store.statusBanner?.contains("cancelled") == true)
+    }
     store.generateSpeech(scriptText: "This is a local audio test.", settings: settings)
     #expect(store.isGenerating)
     let deadline = ContinuousClock.now + .seconds(300)

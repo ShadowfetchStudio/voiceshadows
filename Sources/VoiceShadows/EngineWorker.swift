@@ -9,6 +9,7 @@ struct EngineEvent: Sendable, Equatable {
     var total: Int?
     var message: String?
     var status: String?
+    var phase: String?
 
     init?(line: Data) {
         guard !line.isEmpty, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
@@ -19,6 +20,7 @@ struct EngineEvent: Sendable, Equatable {
         total = object["total"] as? Int
         message = object["message"] as? String
         status = object["status"] as? String
+        phase = object["phase"] as? String
     }
 }
 
@@ -167,6 +169,7 @@ final class EngineWorker {
         /// The engine sent an event for this request, so it was accepted.
         var answered = false
         var cancelled = false
+        var loadingModel = false
         var attempts = 0
     }
 
@@ -251,7 +254,10 @@ final class EngineWorker {
             return
         }
         escalation?.cancel()
-        let grace = cancelGrace
+        // The Python interrupt can be delayed by native checkpoint loading.
+        // Allow a cooperative exit first. Keep the normal grace for warm work
+        // and older engines that do not report a loading phase.
+        let grace = request.loadingModel ? min(cancelGrace, .milliseconds(300)) : cancelGrace
         escalation = Task { [weak self] in
             do { try await Task.sleep(for: grace) } catch { return }
             guard let self, let pending = self.pending, pending.id == request.id, let instance = pending.instance else { return }
@@ -373,6 +379,7 @@ final class EngineWorker {
         pending?.answered = true
         switch event.type {
         case "progress":
+            pending?.loadingModel = event.phase == "loading"
             request.onProgress(event)
         case "error":
             pending?.engineError = event.message ?? "The voice engine reported an error."

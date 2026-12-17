@@ -1,5 +1,7 @@
 # VoiceShadows learning log
 
+[Round 5](../.ai-learning/CRUCIBLE_2026-12-16_R5.md) · Cancelling a blocked model load now shortens the wait before VoiceShadows stops the worker. Warm requests keep their normal cancellation window. Cancellation before the first phase message and the standalone worker response distribution need more trials.
+
 The [round 4 test record](../.ai-learning/CRUCIBLE_2026-12-16_R4.md) covers the staged executable checks, isolated restarts and open limits. GitHub hosting and macOS Gatekeeper acceptance are separate checks.
 
 The Xcode 27 runner missed a late speech callback because the test relied on two fixed sleeps. The regression now delivers the late result on another task after the real timeout and awaits its completion. The timeout, cancellation and callback assertions remain. The focused test and full check script passed locally. No binary change.
